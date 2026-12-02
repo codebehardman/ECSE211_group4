@@ -32,8 +32,8 @@ SPIN_TRACK = 12.6             # cm, fitted: real angle = (wheel travel - SPIN_SL
 SPIN_SLIP = 1.33              # cm of wheel travel lost per spin
 ARC_TRACK = 11.3              # cm, arcs: being measured now
 TRACK = ARC_TRACK
-TURN_SPEED = 120              # deg/s, same as turret_map.py
-DRIVE_SPEED = 200
+TURN_SPEED = 90               # deg/s, spins: same as turret_map.py TURN_SPEED
+DRIVE_SPEED = 150             # deg/s, arcs: same as turret_map.py DRIVE_SPEED (corner arc + S-curves)
 MIN_SPEED = 40
 WHEEL_RAMP = 60.0
 WHEEL_TEST_SPEED = 100        # deg/s, wheel check

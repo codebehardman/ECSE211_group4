@@ -107,6 +107,9 @@ STALL_TIME = 0.6              # s: a precise move whose wheels turn < STALL_FRAC
 STALL_FRACTION = 0.3          #    amount over this long is blocked (pushing into something)
 
 TIME_LIMIT = 115              # s (from script start)
+END_CHECK = None              # optional function(pos) -> (heading, offset) if a "street end" is really the robot
+                              # being crooked (both sides read open), else None. Set by phase1.py; None = old behaviour
+END_CHECK_MAX = 2             # end checks per street piece; after that an end is accepted
 MAX_SEGMENTS = 10
 
 # ==================================================================
@@ -525,6 +528,7 @@ def drive_segment(start_ref, half):
     last_wall, last_wall_side = None, 1
     stop_rd = (TILE / 2 + START_BEFORE - US_AHEAD) - face   # ahead reading at the corner stop
     checks = 0                    # stuck suspicions checked in this street piece
+    end_checks = 0                # END_CHECK calls in this street piece
     turret_to(0)
     while True:
         check_time()
@@ -618,6 +622,14 @@ def drive_segment(start_ref, half):
                 stop()
                 a = look(90, pos(), "confirm-left", n=7)
                 b = look(-90, pos(), "confirm-right", n=7)
+                if a > OPEN_SIDE and b > OPEN_SIDE and END_CHECK is not None and end_checks < END_CHECK_MAX:
+                    end_checks += 1
+                    chk = END_CHECK(pos)
+                    if chk is not None:               # walls are there, the robot is just crooked: straighten
+                        h_, off_ = chk
+                        turret_to(0)
+                        straighten(h_, off_, pos, room=us_median(3) - stop_rd - 4)
+                        continue
                 if a > OPEN_SIDE and b > OPEN_SIDE:
                     hi = first_open if first_open is not None else pos() + US_AHEAD
                     ex = locate_exit(pos, last_wall_side, last_wall, hi, half)

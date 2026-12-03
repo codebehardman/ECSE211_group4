@@ -49,7 +49,10 @@ SPEED_UP = 400.0              # deg/s per s, how fast a travel leg speeds up
 ENTRY_SPEED = 120             # deg/s, last stretch into the entrance (sensor watching the s1-side box)
 ENTRY_FIX_MAX = 8.0           # cm, biggest correction believed from the entrance box
 ENTRY_BOX_BAND = 6.0          # cm, the entrance box counts only if it reads within this of a centred side reading
-APPROACH_SPIN = 82.0          # deg, spins on the way TO the entrance (90 over-turned there three times; tune here)
+APPROACH_SPIN = 86.0          # deg, spins on the way TO the entrance (90 over-turned there; 82 came out straight
+                              # but the 76 cm leg was leaning right; with TRAVEL_TRIM fixing part of that lean: 86)
+TRAVEL_TRIM = 0.01            # open-floor legs: right wheel kept this fraction ahead (the robot leaned right there).
+                              # Mapping in the street keeps turret_map's DRIVE_TRIM (0, drove straight there)
 TOTAL_LIMIT = 230             # s, safety stop for the whole script (the phase target is 120 s)
 CROOKED_MAX = 8.0             # deg, at the entrance: more crooked than this -> back out, turn, enter again
 OFFCENTRE_MAX = 3.0           # cm, at the entrance: further off-centre than this -> back out, shift, enter again
@@ -229,6 +232,15 @@ def travel(dist, speed, watch=None):
     if abs(dist) < 0.3:
         return
     sg = 1 if dist > 0 else -1
+    trim0 = tm.DRIVE_TRIM
+    tm.DRIVE_TRIM = TRAVEL_TRIM
+    try:
+        _travel(dist, speed, watch, sg)
+    finally:
+        tm.DRIVE_TRIM = trim0
+
+
+def _travel(dist, speed, watch, sg):
     target = abs(dist) / tm.CM_PER_DEG
     e0 = tm.encoders()
     t0 = time.time()

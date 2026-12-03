@@ -3,6 +3,8 @@
 ECSE 211 Phase 1: origin -> street entrance -> map the street -> back to the origin.
 
     python3 phase1.py s1x s1y s2x s2y d1x d1y d2x d2y      (grid coordinates, e.g. 1 3 1 2 2 -1 3 -1)
+    python3 phase1.py ... approach     test: origin -> entrance only, then measure how crooked / off-centre
+                                       it is (turret only) and stop. No corrections, no mapping.
 
 Start: wheel axle centred on (0, 0), facing +y, turret pointing straight ahead.
 d1 / d2 (drop-off) are read but only used in Phase 2.
@@ -41,13 +43,15 @@ BODY_HALF = 9.5               # cm, half the body width
 CLEAR = 2.0                   # cm, extra room kept from boxes and the map edge when planning
 SPIN_R = math.hypot(BODY_FRONT, BODY_HALF) + CLEAR   # circle the nose sweeps in a spin (+ room)
 
-TRAVEL_SPEED = 300            # deg/s, straight legs on open floor
+TRAVEL_SPEED = 150            # deg/s, straight legs on open floor (300 was tried: the robot came out crooked twice)
 TRAVEL_RAMP = 120.0           # wheel deg over which a travel leg slows down at its end
 SPEED_UP = 400.0              # deg/s per s, how fast a travel leg speeds up
 ENTRY_SPEED = 120             # deg/s, last stretch into the entrance (sensor watching the s1-side box)
 ENTRY_FIX_MAX = 8.0           # cm, biggest correction believed from the entrance box
 TOTAL_LIMIT = 230             # s, safety stop for the whole script (the phase target is 120 s)
-CROOKED_MAX = 8.0             # deg, at the entrance: more crooked than this -> back out, turn, enter again (once)
+CROOKED_MAX = 8.0             # deg, at the entrance: more crooked than this -> back out, turn, enter again
+OFFCENTRE_MAX = 3.0           # cm, at the entrance: further off-centre than this -> back out, shift, enter again
+ENTRANCE_FIXES = 2            # most corrections at the entrance (angle and/or centring)
 
 # planner costs, seconds
 SPIN_COST = 4.0
@@ -256,6 +260,17 @@ class Pose:
         return "%s facing %s" % (pt((self.x, self.y)), DIR_NAME[self.h])
 
 
+def settle(max_wait=2.0):
+    """Wait until both wheels have stopped turning (encoders steady for 0.3 s), like turn_calibrate.py."""
+    last = tm.encoders()
+    steady, t = 0.0, time.time()
+    while steady < 0.3 and time.time() - t < max_wait:
+        time.sleep(0.05)
+        now = tm.encoders()
+        steady = steady + 0.05 if now == last else 0.0
+        last = now
+
+
 def execute(acts, pose, entry=None):
     """Drive the planned actions, updating pose (nominal). entry: (s1-side +-1) to watch the
     entrance box on the last stretch."""
@@ -263,6 +278,7 @@ def execute(acts, pose, entry=None):
     along, _inward = tm.manoeuvre_end(spin, before)
     for k, a in enumerate(acts):
         tm.check_time()
+        settle()
         dx, dy = DIRS[pose.h]
         if a[0] == "move":
             d = a[1]
@@ -335,6 +351,8 @@ def street_tiles(points):
     tiles = []
     for a, b in zip(points, points[1:]):
         L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if L < 1.0:
+            continue
         n = int(L)
         for k in range(n + 1):
             s = min(max(k, 0.5), L - 0.5) / L
@@ -365,35 +383,80 @@ def wall_boxes(street, entrance, h_in, exit_, h_out):
 
 # ---------- checks ----------
 
+def measure_entrance():
+    """Turret only: sweep both side walls (how crooked), then read both sides with the corrected zero
+    (how far off-centre). Returns (err_deg, offset_left_cm, l0, r0) or None if a wall is missing.
+    err > 0: the robot points RIGHT of the street. offset > 0: the robot is LEFT of the centre."""
+    al, dl = tm.sweep_wall(90)
+    ar, dr = tm.sweep_wall(-90)
+    if al is None or ar is None:
+        tm.turret_to(0)
+        print(f"Entrance: could not find both side walls (left {al}, right {ar})", flush=True)
+        return None
+    err = (al + ar) / 2
+    zero0 = tm.turret_zero
+    tm.turret_zero = zero0 + err
+    l0 = tm.look(90, 0, "start-left", n=7)
+    r0 = tm.look(-90, 0, "start-right", n=7)
+    tm.turret_zero = zero0
+    tm.turret_to(0)
+    off = (r0 - l0) / 2
+    tm.log("entrance", 0, "", "", "walls at %.1f / %.1f deg -> %.1f deg crooked; sides L %.1f R %.1f -> %.1f cm left of centre"
+           % (al, ar, err, l0, r0, off))
+    print(f"Entrance: {err:+.1f} deg crooked ({'pointing right' if err > 0 else 'pointing left'}), sides L {l0} "
+          f"R {r0} -> {abs(off):.1f} cm {'left' if off > 0 else 'right'} of centre", flush=True)
+    return err, off, l0, r0
+
+
+def back_out_and_fix(err, off):
+    """Back out the way it came (to the spot outside the entrance, where spins are safe), fix the
+    angle (err deg) and/or the sideways offset (off cm, + = robot is left of centre), drive in again."""
+    travel(-last_entry, tm.BACK_SPEED)
+    settle()
+    if abs(err) > CROOKED_MAX:
+        print(f"  -> backed out {last_entry:.1f} cm, turning {abs(err):.1f} deg {'left' if err > 0 else 'right'}",
+              flush=True)
+        tm.arc(0, err, tm.TURN_SPEED)
+    else:
+        side = -1 if off > 0 else 1                     # turn toward the centre line
+        print(f"  -> backed out {last_entry:.1f} cm, shifting {abs(off):.1f} cm {'right' if side < 0 else 'left'}",
+              flush=True)
+        tm.arc(0, 90 * side, tm.TURN_SPEED)
+        settle()
+        travel(abs(off), tm.APPROACH_SPEED)
+        settle()
+        tm.arc(0, -90 * side, tm.TURN_SPEED)
+    settle()
+    entry_stretch(T, None)
+    settle()
+
+
 def enter_straight():
     """
-    At the entrance: sweep both side walls to measure how crooked the robot is (turret_map's start-up
-    sweep). Too crooked: back out the way it came, turn by the measured angle, drive in again (once).
-    Returns True if it is straight enough to map.
+    At the entrance: measure how crooked and how far off-centre the robot is. Too crooked (first) or
+    too far off-centre: back out, fix, drive in again (at most ENTRANCE_FIXES times).
+    Returns (l0, r0) side readings to start mapping with, or None if it should not map.
     """
-    for attempt in (1, 2):
-        al, dl = tm.sweep_wall(90)
-        ar, dr = tm.sweep_wall(-90)
-        tm.turret_to(0)
-        if al is None or ar is None:
-            print(f"Entrance: could not find both side walls (left {al}, right {ar}): not mapping", flush=True)
-            return False
-        err = (al + ar) / 2               # > 0: the robot points RIGHT of the street by err
-        tm.log("entrance-angle", 0, "", "", "walls at %.1f / %.1f deg -> %.1f deg crooked (try %d)" % (al, ar, err, attempt))
-        if abs(err) <= CROOKED_MAX:
+    fixes = 0
+    while True:
+        m = measure_entrance()
+        if m is None:
+            return None
+        err, off, l0, r0 = m
+        bad_angle, bad_centre = abs(err) > CROOKED_MAX, abs(off) > OFFCENTRE_MAX
+        if not bad_angle and not bad_centre:
             tm.turret_zero += err
-            print(f"Entrance: {err:+.1f} deg crooked (walls at {al:+.1f} / {ar:+.1f}) -> OK, turret zero corrected",
+            return l0, r0
+        if fixes >= ENTRANCE_FIXES:
+            if bad_angle:
+                print(f"Entrance: still {err:+.1f} deg crooked after {fixes} corrections: not mapping", flush=True)
+                return None
+            print(f"Entrance: still {abs(off):.1f} cm off-centre after {fixes} corrections: mapping anyway",
                   flush=True)
-            return True
-        if attempt == 2:
-            print(f"Entrance: still {err:+.1f} deg crooked after one correction: not mapping", flush=True)
-            return False
-        print(f"Entrance: {err:+.1f} deg crooked (pointing {'right' if err > 0 else 'left'}) -> back out "
-              f"{last_entry:.1f} cm, turn {abs(err):.1f} deg {'left' if err > 0 else 'right'}, enter again", flush=True)
-        travel(-last_entry, tm.BACK_SPEED)
-        tm.arc(0, err, tm.TURN_SPEED)
-        entry_stretch(T, None)
-    return False
+            tm.turret_zero += err
+            return l0, r0
+        fixes += 1
+        back_out_and_fix(err, off)
 
 
 def end_check(pos):
@@ -429,6 +492,9 @@ def map_problems(points):
     """Reasons the map can't be right (spec: the street stays on the 9 x 5 grid, one tile wide,
     never crossing itself), or [] if it looks possible."""
     probs = []
+    for a, b in zip(points, points[1:]):
+        if math.hypot(b[0] - a[0], b[1] - a[1]) < T / 2:
+            probs.append("a piece of street shorter than half a tile ending at %s" % pt(b))
     seen = []
     for a, b in zip(points, points[1:]):
         for t in street_tiles([a, b]):
@@ -444,7 +510,7 @@ def map_problems(points):
 
 # ---------- mapping (turret_map.py's map_street, keeping track of the grid) ----------
 
-def map_street_on_grid(entrance, h0):
+def map_street_on_grid(entrance, h0, l0, r0):
     """Returns (segments, points, end_pose) or (segments, points, None) if it didn't finish."""
     segments = []
     points = [entrance]
@@ -453,9 +519,6 @@ def map_street_on_grid(entrance, h0):
         segments.append({"tiles": tiles, "length_cm": round(tiles * T, 1) if tiles is not None else None,
                          "turn": turn_name, "measured_cm": round(raw_cm, 1) if raw_cm is not None else None})
 
-    l0 = tm.look(90, 0, "start-left", n=7)
-    r0 = tm.look(-90, 0, "start-right", n=7)
-    tm.turret_to(0)
     print(f"Start: left {l0} cm, right {r0} cm", flush=True)
     if l0 >= tm.OPEN_SIDE or r0 >= tm.OPEN_SIDE:
         print("No street walls on both sides at the entrance: wrong place (check s1/s2). Not mapping.", flush=True)
@@ -521,10 +584,10 @@ def map_street_on_grid(entrance, h0):
 # ---------- main ----------
 
 def parse_args(argv):
-    if len(argv) != 9:
+    if len(argv) not in (9, 10) or (len(argv) == 10 and argv[9] != "approach"):
         return None
     try:
-        v = [float(a) for a in argv[1:]]
+        v = [float(a) for a in argv[1:9]]
     except ValueError:
         return None
     return (v[0], v[1]), (v[2], v[3]), (v[4], v[5]), (v[6], v[7])
@@ -543,7 +606,7 @@ def entrance_from(s1, s2):
 def main():
     args = parse_args(sys.argv)
     if args is None:
-        print("usage: python3 phase1.py s1x s1y s2x s2y d1x d1y d2x d2y   (grid coordinates; no motors started)")
+        print("usage: python3 phase1.py s1x s1y s2x s2y d1x d1y d2x d2y [approach]   (grid coordinates; no motors started)")
         return 2
     s1, s2, d1, d2 = args
     entrance, h0 = entrance_from(s1, s2)
@@ -586,13 +649,20 @@ def main():
         pose = execute(acts_in, start, entry=True)
         t_in = time.time() - t0
         print(f"At the entrance after {t_in:.1f} s", flush=True)
-        if not enter_straight():
+        if len(sys.argv) == 10:                   # approach test: measure only, then stop
+            settle()
+            measure_entrance()
+            print(f"Approach test done after {time.time() - t0:.1f} s. Stopped (no corrections, no mapping).",
+                  flush=True)
+            return 0
+        sides = enter_straight()
+        if sides is None:
             print("Stopped at the entrance.", flush=True)
             return 0
 
         # 2. map
         tm.END_CHECK = end_check
-        segments, points, end = map_street_on_grid(entrance, h0)
+        segments, points, end = map_street_on_grid(entrance, h0, *sides)
         result.update(entrance=[entrance[0] / T, entrance[1] / T], segments=segments,
                       points=[[p[0] / T, p[1] / T] for p in points])
         t_map = time.time() - t0

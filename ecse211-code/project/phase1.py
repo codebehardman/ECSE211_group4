@@ -48,6 +48,8 @@ TRAVEL_RAMP = 120.0           # wheel deg over which a travel leg slows down at 
 SPEED_UP = 400.0              # deg/s per s, how fast a travel leg speeds up
 ENTRY_SPEED = 120             # deg/s, last stretch into the entrance (sensor watching the s1-side box)
 ENTRY_FIX_MAX = 8.0           # cm, biggest correction believed from the entrance box
+ENTRY_BOX_BAND = 6.0          # cm, the entrance box counts only if it reads within this of a centred side reading
+APPROACH_SPIN = 82.0          # deg, spins on the way TO the entrance (90 over-turned there three times; tune here)
 TOTAL_LIMIT = 230             # s, safety stop for the whole script (the phase target is 120 s)
 CROOKED_MAX = 8.0             # deg, at the entrance: more crooked than this -> back out, turn, enter again
 OFFCENTRE_MAX = 3.0           # cm, at the entrance: further off-centre than this -> back out, shift, enter again
@@ -271,7 +273,7 @@ def settle(max_wait=2.0):
         last = now
 
 
-def execute(acts, pose, entry=None):
+def execute(acts, pose, entry=None, spin_deg=90.0):
     """Drive the planned actions, updating pose (nominal). entry: (s1-side +-1) to watch the
     entrance box on the last stretch."""
     spin, before = tm.corner_plan(0)
@@ -279,6 +281,7 @@ def execute(acts, pose, entry=None):
     for k, a in enumerate(acts):
         tm.check_time()
         settle()
+        e_a = tm.encoders()
         dx, dy = DIRS[pose.h]
         if a[0] == "move":
             d = a[1]
@@ -289,7 +292,7 @@ def execute(acts, pose, entry=None):
             pose.x += dx * d
             pose.y += dy * d
         elif a[0] == "spin":
-            tm.arc(0, 90 * a[1], tm.TURN_SPEED)
+            tm.arc(0, spin_deg * a[1], tm.TURN_SPEED)
             pose.h = (pose.h + a[1]) % 4
         else:
             t = a[1]
@@ -302,7 +305,9 @@ def execute(acts, pose, entry=None):
             travel(H - along, tm.APPROACH_SPEED)
             pose.x += ex * H
             pose.y += ey * H
-        tm.log("travel", 0, "", "", "%s -> %s" % (describe([a]), pose))
+        settle()
+        e_b = tm.encoders()
+        tm.log("travel", 0, "", "", "%s -> %s | wheel deg L %+d R %+d" % (describe([a]), pose, e_b[0] - e_a[0], e_b[1] - e_a[1]))
     return pose
 
 
@@ -320,7 +325,7 @@ def entry_stretch(d, pose):
     def watch(done):
         raw = tm.us_raw()
         tm.log("entry", done, 90, raw)
-        if tm.MIN_WALL <= raw < tm.OPEN_SIDE:
+        if tm.MIN_WALL <= raw and abs(raw - T / 2 + 2.6) <= ENTRY_BOX_BAND:   # ~12.6 cm when centred
             state["run"] += 1
             if state["run"] == 3:
                 seen = done
@@ -646,7 +651,7 @@ def main():
         tm.log("ready", 0, "", "", "sensor ready after %.1f s" % (time.time() - tw))
 
         # 1. origin -> entrance
-        pose = execute(acts_in, start, entry=True)
+        pose = execute(acts_in, start, entry=True, spin_deg=APPROACH_SPIN)
         t_in = time.time() - t0
         print(f"At the entrance after {t_in:.1f} s", flush=True)
         if len(sys.argv) == 10:                   # approach test: measure only, then stop

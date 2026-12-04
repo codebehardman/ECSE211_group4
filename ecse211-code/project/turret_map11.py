@@ -89,7 +89,8 @@ KH = 3.0                      # deg/s of steering per deg of heading error
 MAX_CORR = 25.0               # deg/s, most steering (each wheel +/-)
 SLOPE_BLEND = 0.15            # how much each new wall-slope estimate pulls the wheel-encoder heading
 SLOPE_WINDOW = 8.0            # cm of driving used to estimate the angle to the wall
-MAX_HEADING = 20.0            # deg, bigger angles from the slope are not believed
+MAX_HEADING = 35.0            # deg, bigger angles from the slope are not believed (20 rejected a real ~27 deg lean
+                              # after a turn: the robot drove into the right wall)
 OPEN_CONFIRM = 3.0            # cm driven with no wall before the wall counts as gone
 OPEN_CONFIRM_CLOSE = 6.0      # cm, same when the robot was already too close (a lost echo, not an opening)
 TOO_CLOSE = 2.5               # cm closer than the target = "too close" for the rule above
@@ -377,7 +378,8 @@ def corner_end(direction):
 
 
 STEP_DEG = 3.0                # deg per step in the last part of a corner turn
-STEP_WINDOW = 12.0            # deg: the stepped part runs from (shift - this) to at most (shift + this)
+STEP_WINDOW = 6.0             # deg: the stepped part runs from (shift - this) to at most (shift + this); 12 let an
+                              # off-centre robot stop a left turn ~10 deg early (it read "far enough" too soon)
 STEP_TOL = 0.5                # cm around the expected right-wall reading
 TOUCH_BACKOFF = 2.0           # cm to back off when the touch sensor fires during a turn
 

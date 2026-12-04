@@ -722,14 +722,15 @@ OPEN_ACCEL = 400.0            # deg/s per s, speeding up on open floor
 OPEN_SLOW = 8.0               # cm before the end of a fast leg: down to SLOW_SPEED
 
 
-def drive_straight(dist, half, speed=None):
+def drive_straight(dist, half, speed=None, start=0.0):
     """Open floor (no wall to follow): drive dist cm straight ahead, steering by heading (wheel encoders,
     replaced by the heading from each grid line); grid lines also correct the distance. half: grid lines at
-    (k + 1/2) tiles from the start. A touch stops the robot (Unexpected). Returns the distance error left."""
+    (k + 1/2) tiles. start: where the axle is on that grid (in a street piece: its position in the piece frame;
+    on open floor legs start on the grid, 0). A touch stops the robot (Unexpected). Returns the distance left."""
     top = speed or DRIVE_SPEED
     t0 = time.time()
     e0 = encoders()
-    ref = [0.0]
+    ref = [start]
     lines = LineWatch()
     heading = 0.0
     last_enc = encoders()
@@ -737,12 +738,12 @@ def drive_straight(dist, half, speed=None):
     while True:
         check_time()
         p = ref[0] + travel_since(e0)
-        last_drive[0] = travel_since(e0)
+        last_drive[0] = p - start
         if touched():
             stop(0.1)
-            last_drive[0] = travel_since(e0)
-            raise Unexpected("touch on open floor at %.1f of %.1f cm: something in the way" % (p, dist))
-        rem = dist - p
+            last_drive[0] = ref[0] + travel_since(e0) - start
+            raise Unexpected("touch on open floor at %.1f of %.1f cm: something in the way" % (p - start, dist))
+        rem = dist - (p - start)
         if rem <= 0.3:
             stop(0.1)
             log("leg-end", p, "", "leg %.1f cm done, heading %.1f" % (dist, heading))

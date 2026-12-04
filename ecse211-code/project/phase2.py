@@ -69,7 +69,8 @@ def drive_piece(ref, half, target, stop_at, first):
         if rest <= 0.5:
             break
         try:
-            tm.drive_straight(rest, half, tm.SLOW_SPEED)   # steers straight, grid lines fix it
+            tm.drive_straight(rest, half, tm.SLOW_SPEED, stop_at - rest)   # steers straight; grid lines (on the
+                                                                          # piece's own grid) fix the position
             break
         except tm.Unexpected as e:
             went = tm.last_drive[0]

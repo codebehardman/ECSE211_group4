@@ -733,7 +733,7 @@ def drive_straight(dist, half, speed=None):
 
 # ---------- mapping ----------
 
-def map_street():
+def map_street(expected=None):
     """
     Map from the entrance (robot placed by hand). Returns (segments, points, status):
     points are the entrance, every corner middle and the exit, in cm in the street's own frame
@@ -792,6 +792,20 @@ def map_street():
                     print(f"Bump at {nose:.1f} cm with no wall on the right: right corner", flush=True)
                 else:
                     g = nearest_grid(where, half)             # the right wall ends on a grid line
+                    exp = expected[len(segments)] if expected and len(segments) < len(expected) else None
+                    if exp is not None and false_ends < MAX_FALSE_ENDS:
+                        # known map: the right wall ends half a tile before a right corner's middle, at the exit
+                        # line for the end; never in a piece that ends with a left turn
+                        want = exp["tiles"] * TILE - (TILE / 2 if exp["turn"] == "right" else 0.0)
+                        if exp["turn"] == "left" or g < want - TILE / 2 + 1:
+                            false_ends += 1
+                            d = us_median(5)
+                            log("false-end", p, d, "map: the right wall goes on to %.1f here (%s next): keep following"
+                                % (want, exp["turn"]))
+                            print(f"Right wall seemed to end at {where:.1f} cm, but the map says it goes on: "
+                                  f"keep following", flush=True)
+                            start_ref, first = p, d
+                            continue
                     print(f"Right wall ended at {where:.1f} cm -> grid line {g / TILE:.1f} tiles; "
                           f"looking for a wall ahead", flush=True)
                     nose = look_for_wall_ahead(p, g + TILE)

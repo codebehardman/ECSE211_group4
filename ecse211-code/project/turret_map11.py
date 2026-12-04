@@ -105,8 +105,9 @@ BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the s
 END_SEARCH = 7.0              # cm past where the wall ahead would be before calling it the end of the street
 TURN_CHECK = 6.0              # cm, after a turn a right wall further than target + this = the turn went wrong -> stop
 
-STALL_TIME = 0.6              # s: wheels turning < STALL_FRACTION x 0.5 of the commanded amount over this long
-STALL_FRACTION = 0.3          #    = blocked -> stop
+STALL_TIME = 1.2              # s: wheels turning < STALL_FRACTION x 0.5 of the commanded amount over this long
+STALL_FRACTION = 0.15         #    = blocked -> stop (made less touchy: wires dragging on a wall slowed the wheels
+                              #    without the robot being stuck; was 0.6 s / 0.3)
 TIME_LIMIT = 180              # s (from start; mapping only, no trip to or from the origin)
 MAX_SEGMENTS = 10
 

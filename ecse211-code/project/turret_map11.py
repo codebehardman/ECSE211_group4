@@ -407,9 +407,10 @@ def corner_turn(direction, expect=None):
     turn_move(lambda: spin(direction * (90 - sh) * k), "first spin")
     d = shift_dist(direction)
     e0 = encoders()
+    short = 0.0
     if turn_move(lambda: wheels(d, d, SLOW_SPEED), "forward move"):
-        rest = d - travel_since(e0) - TOUCH_BACKOFF   # travel_since counts the back-off too
-        log("turn-touch", 0, "", "forward move cut short, %.1f cm left out" % max(rest, 0))
+        short = max(d - travel_since(e0), 0.0)        # travel_since includes the back-off
+        log("turn-touch", 0, "", "forward move cut short, %.1f cm left out" % short)
     turned = (sh - STEP_WINDOW) * k
     turn_move(lambda: spin(direction * turned), "second spin")
     plan, top = sh * k, (sh + STEP_WINDOW) * k
@@ -436,6 +437,7 @@ def corner_turn(direction, expect=None):
         turn_move(lambda: spin(direction * (plan - turned)), "turn back to plan")
         turned = plan
     log("turn-end", turned, "", "last spin %.1f deg (planned %.1f)" % (turned, plan))
+    return short * math.cos(math.radians(sh))         # cm the robot ends short of the planned spot, along the new street
 
 
 # ---------- grid ----------
@@ -712,7 +714,7 @@ def map_street():
                       f"backing up {bump_back(1):.1f} cm", flush=True)
                 log("left-turn", p, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (where, wall, corner_mid))
                 wheels(-bump_back(1), -bump_back(1), BACK_SPEED)   # nose on the wall -> axle at the turn start
-                corner_turn(1, target)
+                lost = corner_turn(1, target)
                 direction = 1
             else:
                 if kind == "bump-right":
@@ -749,9 +751,13 @@ def map_street():
                       f"backing up {bump_back(-1):.1f} cm", flush=True)
                 log("right-turn", nose - TOUCH_AHEAD, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (nose, wall, corner_mid))
                 wheels(-bump_back(-1), -bump_back(-1), BACK_SPEED)
-                corner_turn(-1, target)
+                lost = corner_turn(-1, target)
                 direction = -1
             along, inside = corner_end(direction)
+            if lost > 0.05:                               # a touch cut the turn's forward move short
+                along -= lost
+                log("after-turn", along, "", "turn cut short: starting %.1f cm back" % lost)
+                print(f"  turn cut short: position set {lost:.1f} cm back", flush=True)
             expect = target + (inside if direction > 0 else -inside)   # left turns end toward the left
             d = us_median(5)                                  # a wall right after the turn must be near that
             log("after-turn", 0, d, "expect %.1f" % expect)

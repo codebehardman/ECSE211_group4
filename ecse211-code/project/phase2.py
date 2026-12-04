@@ -107,8 +107,8 @@ def main():
             d = 1 if s["turn"] == "left" else -1
             drive_piece(ref, half, target, goal - tm.CORNER[d]["stop"], first)
             print(f"{i}. {s['tiles']} tiles, turning {s['turn']}", flush=True)
-            tm.corner_turn(d, target)
-            ref, half = tm.corner_end(d)[0], True
+            lost = tm.corner_turn(d, target)
+            ref, half = tm.corner_end(d)[0] - lost, True
             first = tm.us_median(5)
             tm.log("after-turn", 0, first, "")
         print(f"Phase 2 route finished in {time.time() - tm.t_start:.1f} s", flush=True)

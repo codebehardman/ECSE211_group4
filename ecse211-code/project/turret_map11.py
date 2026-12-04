@@ -416,6 +416,9 @@ def corner_turn(direction, expect=None, stepped=True):
     if turn_move(lambda: wheels(d, d, SLOW_SPEED), "forward move"):
         short = max(d - travel_since(e0), 0.0)        # travel_since includes the back-off
         log("turn-touch", 0, "", "forward move cut short, %.1f cm left out" % short)
+    if stepped and turn_touched[0]:                   # a touch already moved the robot off its planned spot: the
+        stepped = False                               # right-wall reading would stop the turn too early (too close)
+        log("turn-step", 0, "", "touch earlier in this turn: last spin in one go, no wall check")
     if not stepped:                                   # open floor: no wall to check against, one spin
         turn_move(lambda: spin(direction * sh * k), "second spin")
         log("turn-end", sh * k, "", "last spin in one go (open floor)")

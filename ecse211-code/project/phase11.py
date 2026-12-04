@@ -130,6 +130,7 @@ CLEAR = 2.0                   # cm kept from boxes and the board edge when plann
 F_, B_, W_ = tm.BODY_FRONT, tm.BODY_BACK, tm.BODY_HALF          # 27 x 22 rectangle: 25 front, 2 back, 11 each side
 SPIN_R = math.hypot(F_, W_) + CLEAR                             # circle the front corners sweep in a spin
 TRAVEL_CMS = tm.DRIVE_SPEED * tm.CM_PER_DEG
+MAP_WALL_SPEED = 200          # deg/s, wall following while mapping (150 before; 128 s run on layout 4)
 SPIN_COST, CORNER_COST, BACK_FACTOR = 5.0, 12.0, 1.5            # planner costs (s; corner on open floor ~12 s)
 HOME_TIME_LIMIT = 300         # s for the whole run from the origin (approach + mapping + way back)
 MAX_REPLANS = 3               # touches on the way back before giving up
@@ -306,7 +307,7 @@ def drive_home(pose, boxes, goal=None, name="the origin"):
                 else:
                     t = a[1]
                     tm.drive_straight(H - tm.CORNER[t]["stop"], False) if H > tm.CORNER[t]["stop"] else None
-                    lost = tm.corner_turn(t, stepped=False)
+                    lost = tm.corner_turn(t, stepped=False, fast=True)
                     pose[0] += dx * H
                     pose[1] += dy * H
                     pose[2] = (pose[2] + t) % 4
@@ -425,6 +426,7 @@ def main():
                   flush=True)
             return 0
         tm.t_start = time.time()
+        tm.WALL_SPEED = MAP_WALL_SPEED
         tm.log("ready", 0, "", "sensors ready after %.1f s" % (time.time() - tw))
         if moves:
             try:

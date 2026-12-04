@@ -64,7 +64,8 @@ SENSOR_X = (10.0, 15.5)       # cm ahead of the axle, front-to-back extent of th
 TILE = 30.48
 CENTRED = TILE / 2 - US_RIGHT   # = 8.2 cm, what the sensor reads with the robot centred
 
-DRIVE_SPEED = 150             # deg/s, wall following
+DRIVE_SPEED = 150             # deg/s, steered straights / ramp-down speed
+WALL_SPEED = 150              # deg/s, wall following in a street (phase11.py raises it for the mapping)
 SLOW_SPEED = 70               # deg/s, nose near a grid line where a wall ahead could be (bump coming)
 BACK_SPEED = 80               # deg/s
 TURN_SPEED = 90               # deg/s, wheel speed in spins
@@ -203,7 +204,9 @@ def stop(pause=0.15):
 class StallWatch:
     """Over each STALL_TIME window the wheels must turn at least STALL_FRACTION x 0.5 of what the commanded
     speed asks for, else Stuck. Pauses count at most 0.1 s."""
-    def __init__(self):
+    def __init__(self, window=None, fraction=None):
+        self.window = window or STALL_TIME
+        self.fraction = fraction if fraction is not None else STALL_FRACTION * 0.5
         self.reset()
 
     def reset(self):
@@ -215,21 +218,22 @@ class StallWatch:
         now = time.time()
         self.expect += abs(speed) * min(now - self.last, 0.1)
         self.last = now
-        if now - self.t >= STALL_TIME:
+        if now - self.t >= self.window:
             l, r = encoders()
             done = (abs(l - self.e[0]) + abs(r - self.e[1])) / 2
-            if self.expect > 30 and done < STALL_FRACTION * self.expect * 0.5:
+            if self.expect > 30 and done < self.fraction * self.expect:
                 stop(0.1)
                 raise Stuck("wheels blocked (%.0f of ~%.0f deg)" % (done, self.expect))
             self.reset()
 
 
-def wheels(l_cm, r_cm, dps, watch_touch=None, step=None):
+def wheels(l_cm, r_cm, dps, watch_touch=None, step=None, stall=None):
     """
     Move the wheels l_cm / r_cm (signed), faster wheel at dps, both in proportion; slow down over the
     last WHEEL_RAMP wheel deg. Stall stop. watch_touch: stop as soon as the touch sensor is pressed
     (default: on for every move except straight backing up, which moves away from what was touched).
-    step: called every loop (e.g. to watch for grid lines). Returns True if it stopped because of the touch sensor.
+    step: called every loop (e.g. to watch for grid lines). stall: (window s, fraction) for a quicker stall
+    stop than the default. Returns True if it stopped because of the touch sensor.
     """
     if watch_touch is None:
         watch_touch = not (l_cm < 0 and r_cm < 0)
@@ -241,7 +245,7 @@ def wheels(l_cm, r_cm, dps, watch_touch=None, step=None):
     kl, kr = l_cm / big, r_cm / big
     e0 = encoders()
     t0 = time.time()
-    stall = StallWatch()
+    stall = StallWatch(*stall) if stall else StallWatch()
     while time.time() - t0 < total / dps * 2 + 1.5:
         check_time()
         if watch_touch and touched():
@@ -271,7 +275,7 @@ def spin_tracked(angle_deg):
     return bool(t), done
 
 
-def spin(angle_deg, dps=None):
+def spin(angle_deg, dps=None, stall=None):
     """Spin in place, + = left."""
     if abs(angle_deg) < 0.1:
         return
@@ -279,7 +283,7 @@ def spin(angle_deg, dps=None):
     if abs(angle_deg) >= SLIP_MIN_DEG:
         travel += SPIN_SLIP
     s = 1 if angle_deg > 0 else -1
-    return wheels(-s * travel, s * travel, dps or TURN_SPEED)
+    return wheels(-s * travel, s * travel, dps or TURN_SPEED, stall=stall)
 
 
 # ---------- sensors ----------
@@ -398,6 +402,9 @@ STEP_WINDOW = 6.0             # deg: the stepped part runs from (shift - this) t
                               # off-centre robot stop a left turn ~10 deg early (it read "far enough" too soon)
 STEP_TOL = 0.5                # cm around the expected right-wall reading
 TOUCH_BACKOFF = 2.0           # cm to back off when the touch sensor fires during a turn
+TURN_STALL = (0.5, 0.3)       # turn moves: wheels under 30% of the commanded amount over 0.5 s = a wheel / light
+                              # sensor caught on a wall edge (the touch sensor can't feel the sides) -> back off, go on
+OPEN_TURN_SPEED = 150         # deg/s, spins and forward move of corner turns on open floor (90 / 70 in a street)
 
 
 turn_touched = [False]        # the touch sensor fired during the last corner turn
@@ -405,11 +412,18 @@ spin_backoff = [0.0]          # cm backed off after touches during the spins of 
 
 
 def turn_move(fn, what):
-    """Run one move of a corner turn; on a touch: stopped already, back off TOUCH_BACKOFF and go on."""
-    if fn():
+    """Run one move of a corner turn; on a touch, or the wheels held back by a wall edge (quick stall stop):
+    stopped already, back off TOUCH_BACKOFF and go on."""
+    try:
+        hit = fn()
+        why = "touch"
+    except Stuck as e:
+        stop(0.1)
+        hit, why = True, "caught on a wall edge (%s)" % e
+    if hit:
         turn_touched[0] = True
-        log("turn-touch", 0, "", "touch during %s: stopped, backing off %.1f cm" % (what, TOUCH_BACKOFF))
-        print(f"  touch during the {what}: stopped, backing off", flush=True)
+        log("turn-touch", 0, "", "%s during %s: stopped, backing off %.1f cm" % (why, what, TOUCH_BACKOFF))
+        print(f"  {why.split(' (')[0]} during the {what}: stopped, backing off", flush=True)
         wheels(-TOUCH_BACKOFF, -TOUCH_BACKOFF, BACK_SPEED)
         if "spin" in what or "step" in what or "plan" in what:
             spin_backoff[0] += TOUCH_BACKOFF
@@ -417,36 +431,39 @@ def turn_move(fn, what):
     return False
 
 
-def corner_turn(direction, expect=None, stepped=True):
+def corner_turn(direction, expect=None, stepped=True, fast=False):
     """From CORNER[direction]["stop"] before the corner middle: spin 90 - shift, forward, then the last
     spin in STEP_DEG steps, reading the right wall after each one. The wall of the new street is then
     on the right: a left turn stops as soon as the reading is no longer below expect (turning further
     swings the nose away from that wall: too far); a right turn keeps going until the reading is down to
     expect (before that the nose still points away from the wall: not far enough). The stepped part stays
     within STEP_WINDOW of the planned angle; with no usable wall reading it ends at the planned angle.
-    Every move stops on the touch sensor. direction: +1 = left, -1 = right."""
+    Every move stops on the touch sensor or when a wheel gets caught. direction: +1 = left, -1 = right.
+    fast: open floor, OPEN_TURN_SPEED for every move."""
     if expect is None:
         expect = CENTRED
     turn_touched[0] = False
     spin_backoff[0] = 0.0
     sh = CORNER[direction]["shift"]
     k = TURN_SCALE[direction]
-    turn_move(lambda: spin(direction * (90 - sh) * k), "first spin")
+    ts = OPEN_TURN_SPEED if fast else TURN_SPEED
+    fs = OPEN_TURN_SPEED if fast else SLOW_SPEED
+    turn_move(lambda: spin(direction * (90 - sh) * k, ts, TURN_STALL), "first spin")
     d = shift_dist(direction)
     e0 = encoders()
     short = 0.0
-    if turn_move(lambda: wheels(d, d, SLOW_SPEED), "forward move"):
+    if turn_move(lambda: wheels(d, d, fs, stall=TURN_STALL), "forward move"):
         short = max(d - travel_since(e0), 0.0)        # travel_since includes the back-off
         log("turn-touch", 0, "", "forward move cut short, %.1f cm left out" % short)
     if stepped and turn_touched[0]:                   # a touch already moved the robot off its planned spot: the
         stepped = False                               # right-wall reading would stop the turn too early (too close)
         log("turn-step", 0, "", "touch earlier in this turn: last spin in one go, no wall check")
     if not stepped:                                   # open floor: no wall to check against, one spin
-        turn_move(lambda: spin(direction * sh * k), "second spin")
+        turn_move(lambda: spin(direction * sh * k, ts, TURN_STALL), "second spin")
         log("turn-end", sh * k, "", "last spin in one go")
         return short * math.cos(math.radians(sh)) + spin_backoff[0]
     turned = (sh - STEP_WINDOW) * k
-    turn_move(lambda: spin(direction * turned), "second spin")
+    turn_move(lambda: spin(direction * turned, None, TURN_STALL), "second spin")
     plan, top = sh * k, (sh + STEP_WINDOW) * k
     done = False
     while turned + STEP_DEG <= top + 0.01:
@@ -650,7 +667,7 @@ def follow_wall(start_ref, half, target, first=None, stop_at=None):
             corr = max(-MAX_CORR, min(MAX_CORR, corr))
             log("follow", p, raw, "d %.1f heading %.1f want %.1f corr %.0f" % (d, heading, want, corr))
         nose = p + BODY_FRONT
-        speed = SLOW_SPEED if next_grid(nose, half) - nose < SLOW_BEFORE else DRIVE_SPEED
+        speed = SLOW_SPEED if next_grid(nose, half) - nose < SLOW_BEFORE else WALL_SPEED
         set_speeds(speed + corr, speed - corr)
         stall.update(speed)
         time.sleep(0.02)

@@ -382,9 +382,13 @@ STEP_TOL = 0.5                # cm around the expected right-wall reading
 TOUCH_BACKOFF = 2.0           # cm to back off when the touch sensor fires during a turn
 
 
+turn_touched = [False]        # the touch sensor fired during the last corner turn
+
+
 def turn_move(fn, what):
     """Run one move of a corner turn; on a touch: stopped already, back off TOUCH_BACKOFF and go on."""
     if fn():
+        turn_touched[0] = True
         log("turn-touch", 0, "", "touch during %s: stopped, backing off %.1f cm" % (what, TOUCH_BACKOFF))
         print(f"  touch during the {what}: stopped, backing off", flush=True)
         wheels(-TOUCH_BACKOFF, -TOUCH_BACKOFF, BACK_SPEED)
@@ -402,6 +406,7 @@ def corner_turn(direction, expect=None):
     Every move stops on the touch sensor. direction: +1 = left, -1 = right."""
     if expect is None:
         expect = CENTRED
+    turn_touched[0] = False
     sh = CORNER[direction]["shift"]
     k = TURN_SCALE[direction]
     turn_move(lambda: spin(direction * (90 - sh) * k), "first spin")
@@ -804,7 +809,10 @@ def map_street():
             expect = target + (inside if direction > 0 else -inside)   # left turns end toward the left
             d = us_median(5)                                  # a wall right after the turn must be near that
             log("after-turn", 0, d, "expect %.1f" % expect)
-            if d is not None and d <= WALL_MAX and d > expect + TURN_CHECK:
+            if turn_touched[0] and d is not None and d <= WALL_MAX and d > expect + TURN_CHECK:
+                log("after-turn", 0, d, "off-centre after a touch in the turn: the wall following brings it back")
+                print(f"  off-centre after the touch ({d:.1f} cm): carrying on", flush=True)
+            elif d is not None and d <= WALL_MAX and d > expect + TURN_CHECK:
                 raise Unexpected("after the turn the right wall reads %.1f cm (expected ~%.1f): the turn went wrong"
                                  % (d, expect))
             if d is None:

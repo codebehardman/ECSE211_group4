@@ -396,7 +396,7 @@ def turn_move(fn, what):
     return False
 
 
-def corner_turn(direction, expect=None):
+def corner_turn(direction, expect=None, stepped=True):
     """From CORNER[direction]["stop"] before the corner middle: spin 90 - shift, forward, then the last
     spin in STEP_DEG steps, reading the right wall after each one. The wall of the new street is then
     on the right: a left turn stops as soon as the reading is no longer below expect (turning further
@@ -416,6 +416,10 @@ def corner_turn(direction, expect=None):
     if turn_move(lambda: wheels(d, d, SLOW_SPEED), "forward move"):
         short = max(d - travel_since(e0), 0.0)        # travel_since includes the back-off
         log("turn-touch", 0, "", "forward move cut short, %.1f cm left out" % short)
+    if not stepped:                                   # open floor: no wall to check against, one spin
+        turn_move(lambda: spin(direction * sh * k), "second spin")
+        log("turn-end", sh * k, "", "last spin in one go (open floor)")
+        return 0.0 if short <= 0 else short * math.cos(math.radians(sh))
     turned = (sh - STEP_WINDOW) * k
     turn_move(lambda: spin(direction * turned), "second spin")
     plan, top = sh * k, (sh + STEP_WINDOW) * k
@@ -669,10 +673,17 @@ def look_for_wall_ahead(pos_now, wall_at):
 last_drive = [0.0]            # cm driven so far in the last drive_straight (also when it raised)
 
 
-def drive_straight(dist, half):
+OPEN_SPEED = 300              # deg/s, straight legs on open floor (to the entrance, back to the origin)
+OPEN_ACCEL = 400.0            # deg/s per s, speeding up on open floor
+OPEN_SLOW = 8.0               # cm before the end of a fast leg: down to SLOW_SPEED
+
+
+def drive_straight(dist, half, speed=None):
     """Open floor (no wall to follow): drive dist cm straight ahead, steering by heading (wheel encoders,
     replaced by the heading from each grid line); grid lines also correct the distance. half: grid lines at
     (k + 1/2) tiles from the start. A touch stops the robot (Unexpected). Returns the distance error left."""
+    top = speed or DRIVE_SPEED
+    t0 = time.time()
     e0 = encoders()
     ref = [0.0]
     lines = LineWatch()
@@ -707,8 +718,14 @@ def drive_straight(dist, half):
                 note += ", heading %.1f -> %.1f" % (heading, line_heading)
                 heading = line_heading
             log("line", ref[0] + travel_since(e0), "", note)
-        speed = SLOW_SPEED if rem < 6 else DRIVE_SPEED
-        corr = max(-MAX_CORR, min(MAX_CORR, KH * heading))   # + = turn right
+        if rem < 6:
+            speed = SLOW_SPEED
+        elif top > DRIVE_SPEED and rem < OPEN_SLOW:
+            speed = DRIVE_SPEED
+        else:
+            speed = min(top, SLOW_SPEED + OPEN_ACCEL * (time.time() - t0))
+        cap = MAX_CORR * max(1.0, speed / DRIVE_SPEED)
+        corr = max(-cap, min(cap, KH * heading))   # + = turn right
         set_speeds(speed + corr, speed - corr)
         stall.update(speed)
         time.sleep(0.01)

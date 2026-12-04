@@ -130,7 +130,7 @@ CLEAR = 2.0                   # cm kept from boxes and the board edge when plann
 F_, B_, W_ = tm.BODY_FRONT, tm.BODY_BACK, tm.BODY_HALF          # 27 x 22 rectangle: 25 front, 2 back, 11 each side
 SPIN_R = math.hypot(F_, W_) + CLEAR                             # circle the front corners sweep in a spin
 TRAVEL_CMS = tm.DRIVE_SPEED * tm.CM_PER_DEG
-SPIN_COST, CORNER_COST, BACK_FACTOR = 4.0, 9.0, 1.5             # planner costs (s)
+SPIN_COST, CORNER_COST, BACK_FACTOR = 5.0, 12.0, 1.5            # planner costs (s; corner on open floor ~12 s)
 HOME_TIME_LIMIT = 300         # s for the whole run from the origin (approach + mapping + way back)
 MAX_REPLANS = 3               # touches on the way back before giving up
 
@@ -210,7 +210,7 @@ def plan(start, goals, boxes):
         if c > dist.get(st, 1e9):
             continue
         X, Y, h = st
-        if (X, Y) in goals:
+        if (X, Y) in goals or (X, Y, h) in goals:
             acts = []
             while st in prev:
                 st, a = prev[st]
@@ -261,8 +261,11 @@ def describe(acts):
 
 
 def plan_home(node, boxes):
-    """Origin exactly if it can be reached, else the nearest half-tile point next to it."""
-    acts = plan(node, {(0, 0)}, boxes)
+    """Origin facing +y (as at the start) if it can be reached, else the origin facing any way, else the
+    nearest half-tile point next to it."""
+    acts = plan(node, {(0, 0, 1)}, boxes)
+    if acts is None:
+        acts = plan(node, {(0, 0)}, boxes)
     if acts is None:
         acts = plan(node, {(1, 0), (-1, 0), (0, 1), (0, -1)}, boxes)
     return acts
@@ -286,7 +289,7 @@ def drive_home(pose, boxes):
                     d = a[1]
                     if d > 0:
                         st = (pose[1] if dy else pose[0]) / T
-                        tm.drive_straight(d, abs(st - round(st)) > 0.25)
+                        tm.drive_straight(d, abs(st - round(st)) > 0.25, tm.OPEN_SPEED)
                     else:
                         tm.wheels(d, d, tm.BACK_SPEED)
                     pose[0] += dx * d
@@ -298,7 +301,7 @@ def drive_home(pose, boxes):
                 else:
                     t = a[1]
                     tm.drive_straight(H - tm.CORNER[t]["stop"], False) if H > tm.CORNER[t]["stop"] else None
-                    lost = tm.corner_turn(t)
+                    lost = tm.corner_turn(t, stepped=False)
                     pose[0] += dx * H
                     pose[1] += dy * H
                     pose[2] = (pose[2] + t) % 4
@@ -425,7 +428,7 @@ def main():
                         tm.spin(turn)
                     half = abs(st - round(st)) > 0.25
                     tm.log("leg", 0, "", "spin %+d, %.1f cm %s" % (turn, d, DIR_NAME[nh]))
-                    tm.drive_straight(d, half)
+                    tm.drive_straight(d, half, tm.OPEN_SPEED)
             except (tm.Unexpected, tm.Stuck, tm.Timeout) as e:
                 tm.stop(0.1)
                 print(f"STOPPED on the way to the entrance: {e}", flush=True)

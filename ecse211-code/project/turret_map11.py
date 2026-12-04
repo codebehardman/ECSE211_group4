@@ -51,7 +51,9 @@ SPIN_TRACK = 21.6             # cm, effective track for spins (TO CALIBRATE)
 SPIN_SLIP = 0.0               # cm of wheel travel lost per spin (TO CALIBRATE)
 SLIP_MIN_DEG = 30.0           # only spins at least this big get the slip allowance
 ARC_TRACK = 17.0              # cm, effective track for arcs (S-curves): to be measured with turn_calibrate11.py arc
-US_AHEAD = 9.5                # cm, turret pivot ahead of the axle, on the centre line (rebuilt robot: 9-10 cm)
+US_AHEAD = 9.5                # cm, turret pivot ahead of the axle (rebuilt robot: 9-10 cm)
+US_RIGHT = 4.5                # cm, turret pivot RIGHT of the centre line (rebuilt robot). A centred robot reads
+                              # 4.5 cm more on the left than on the right; the average of both is unaffected.
 BODY_FRONT = 20.0             # cm, axle to the front tip (scoop)
 BODY_BACK = 3.0               # cm, axle to the back (2-3 cm)
 BODY_HALF = 11.0              # cm, half the widest part (22 cm, at the back wheels)
@@ -388,8 +390,10 @@ def is_wall(d):
 
 
 def offset_from(side, d):
-    """How far LEFT of the street centre the robot is (cm), from a side reading."""
-    return (centre_ref - d) if side > 0 else (d - centre_ref)
+    """How far LEFT of the street centre the robot's centre line is (cm), from a side reading.
+    centre_ref is the average of the left and right readings when centred; the sensor sits US_RIGHT cm
+    right of the centre line, so a centred robot reads centre_ref + US_RIGHT left and centre_ref - US_RIGHT right."""
+    return ((centre_ref - d) if side > 0 else (d - centre_ref)) + US_RIGHT
 
 
 # ---------- corrections ----------
@@ -476,7 +480,7 @@ def check_stuck(pos):
         hs.append(-90 - ar)             # right wall's normal is at -90 - heading
     h = sum(hs) / len(hs) if hs else 0.0
     if dl is not None and dr is not None:
-        off = (dr - dl) / 2
+        off = (dr - dl) / 2 + US_RIGHT  # sensor is US_RIGHT right of the centre line
     elif dl is not None:
         off = offset_from(1, dl)
     elif dr is not None:

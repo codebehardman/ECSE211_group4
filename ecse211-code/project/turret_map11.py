@@ -385,6 +385,7 @@ TOUCH_BACKOFF = 2.0           # cm to back off when the touch sensor fires durin
 
 
 turn_touched = [False]        # the touch sensor fired during the last corner turn
+spin_backoff = [0.0]          # cm backed off after touches during the spins of the last turn
 
 
 def turn_move(fn, what):
@@ -394,6 +395,8 @@ def turn_move(fn, what):
         log("turn-touch", 0, "", "touch during %s: stopped, backing off %.1f cm" % (what, TOUCH_BACKOFF))
         print(f"  touch during the {what}: stopped, backing off", flush=True)
         wheels(-TOUCH_BACKOFF, -TOUCH_BACKOFF, BACK_SPEED)
+        if "spin" in what or "step" in what or "plan" in what:
+            spin_backoff[0] += TOUCH_BACKOFF
         return True
     return False
 
@@ -409,6 +412,7 @@ def corner_turn(direction, expect=None, stepped=True):
     if expect is None:
         expect = CENTRED
     turn_touched[0] = False
+    spin_backoff[0] = 0.0
     sh = CORNER[direction]["shift"]
     k = TURN_SCALE[direction]
     turn_move(lambda: spin(direction * (90 - sh) * k), "first spin")
@@ -423,8 +427,8 @@ def corner_turn(direction, expect=None, stepped=True):
         log("turn-step", 0, "", "touch earlier in this turn: last spin in one go, no wall check")
     if not stepped:                                   # open floor: no wall to check against, one spin
         turn_move(lambda: spin(direction * sh * k), "second spin")
-        log("turn-end", sh * k, "", "last spin in one go (open floor)")
-        return 0.0 if short <= 0 else short * math.cos(math.radians(sh))
+        log("turn-end", sh * k, "", "last spin in one go")
+        return short * math.cos(math.radians(sh)) + spin_backoff[0]
     turned = (sh - STEP_WINDOW) * k
     turn_move(lambda: spin(direction * turned), "second spin")
     plan, top = sh * k, (sh + STEP_WINDOW) * k
@@ -451,7 +455,9 @@ def corner_turn(direction, expect=None, stepped=True):
         turn_move(lambda: spin(direction * (plan - turned)), "turn back to plan")
         turned = plan
     log("turn-end", turned, "", "last spin %.1f deg (planned %.1f)" % (turned, plan))
-    return short * math.cos(math.radians(sh))         # cm the robot ends short of the planned spot, along the new street
+    # cm the robot ends short of the planned spot, along the new street (a back-off during the last spin is
+    # almost straight back along the new street)
+    return short * math.cos(math.radians(sh)) + spin_backoff[0]
 
 
 # ---------- grid ----------

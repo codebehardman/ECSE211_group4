@@ -42,6 +42,7 @@ On the robot the scripts live in `/home/pi/Documents/ecse211-code/labs/` (next t
 | `turret_aim_check.py` | Turret + sensor only (wheels never move): sweeps the side walls and fans across ahead. `python3 turret_aim_check.py [wall_ahead_cm]`. |
 | `turret_test.py` | Turret direction test (done: left = negative). |
 | `paddle_drive_test.py` | Paddle: `collect` (drive slowly + paddle in) / `dump` (paddle out). Which spin direction collects is NOT confirmed. |
+| `turret_map11.py`, `phase11.py`, `turn_calibrate11.py` | Same as above for the rebuilt robot (see the section below). |
 | `street_map_command.py` | Old design (fixed 45-degree sensor), abandoned. |
 | `sim/` | Simulator: `python3 sim/run_sim.py --design turret --script <copy> --only 1 2 3 --seeds 10 --quiet`. It can't model slip, wheel play or collisions; to simulate `turret_map.py` copy it and set `TURRET_LEFT_SIGN = 1`, `SPIN_TRACK = 11.3`, `SPIN_SLIP = 0.0`, and the output name `street_map.json`. Results in `sim/out/` (git-ignored; check timestamps). |
 
@@ -103,6 +104,28 @@ for spins >= 30 deg); ARC_TRACK 11.3 (never measured); DRIVE_TRIM 0. `END_CHECK`
 5. **Position checks on the way back** (use the ultrasonic on known wall boxes) instead of driving blind.
 6. Pause between phases + resume on command (touch sensor on S1 or a key press), then Phase 2: paddle direction,
    pickup test with pom-poms (incl. next to walls), drop-off, no wall contact allowed (-2 each).
+
+## Rebuilt robot (2026-12-03): `turret_map11.py`, `phase11.py`, `turn_calibrate11.py`
+The old files stay unchanged for the old body. The new files are the same code with the new body:
+- Body (from the axle middle): front tip 20 cm, back ~3 cm, widest 22 cm (at the wheels), scoop 10 cm wide,
+  track 17 cm, same wheels, ultrasonic 9.5 cm ahead on the turret. Ports assumed unchanged (A left, B paddle,
+  C turret, D right, S2 ultrasonic): **confirm before running**.
+- **Spins are NOT calibrated** for the new body: `SPIN_TRACK = 21.6` is a guess (the old robot's ratio of effective
+  to real track, 1.27, times 17 cm). Run `turn_calibrate11.py spin 90` first and fit SPIN_TRACK. Arc track = 17 (unmeasured).
+- **Corners:** the scoop tip reaches 20.6 cm from the axle, so the axle must stop at least 5.4 cm before the corner
+  middle to clear the wall ahead. A plain 90 deg spin there leaves the axle that far toward the inside of the new
+  street, but the 22 cm wheels only have 4.2 cm of room, so the inside wheel rubs the inside corner box when driving
+  on (true for any stop distance). Default turn (`CORNER_STYLE = "shift"`): stop 7.0 cm before the middle, spin 70,
+  forward 20.4 cm, spin 20: ends on the new centre line 19.2 cm along, worst clearance 1.6 cm (geometry check with
+  these measurements). `CORNER_STYLE = "spin"` = plain 90 deg spin.
+- **Stall stop** on all driving (street and open floor): wheels turning < 15% of the commanded amount over 0.6 s ->
+  motors stop, script ends.
+- **Position checks on the way back:** before each leg >= 30 cm, a known wall box beside the path (<= 35 cm) is swept
+  for heading + sideways error (spin back if a spin fits, S-curve onto the line), and a box face straight ahead
+  (<= 80 cm) corrects the leg length.
+- Open-floor TRAVEL_TRIM 0 and APPROACH_SPIN 90 (the old robot's 0.01 / 86 don't apply). Nothing tested on the robot yet.
+- Suggested order: confirm ports -> `turn_calibrate11.py spin 90` (and `arc`) -> `turret_map11.py` on a street with
+  the robot placed at the entrance -> `phase11.py ... approach` -> full `phase11.py`.
 
 ## Questions for the TA
 - Is "s1 on the left when facing into the street" a fixed rule? Robot start pose at the origin?

@@ -271,16 +271,17 @@ def plan_home(node, boxes):
     return acts
 
 
-def drive_home(pose, boxes):
-    """pose = [x_cm, y_cm, h]. Plan and drive back to the origin; on a touch: stopped, back up to the last
-    half-tile point, mark the square ahead as blocked, plan again. Returns True when home."""
+def drive_home(pose, boxes, goal=None, name="the origin"):
+    """pose = [x_cm, y_cm, h]. Plan and drive to goal (a set of (X, Y[, h]) half-tile nodes; default: the
+    origin, see plan_home); on a touch: stopped, back up to the last half-tile point, mark the square ahead
+    as blocked, plan again. Returns True when there."""
     for attempt in range(MAX_REPLANS + 1):
         node = (int(round(pose[0] / H)), int(round(pose[1] / H)), pose[2])
-        acts = plan_home(node, boxes)
+        acts = plan_home(node, boxes) if goal is None else plan(node, goal, boxes)
         if acts is None:
-            print(f"No way back to the origin found from {pt(pose)} facing {DIR_NAME[pose[2]]}. Stopped.", flush=True)
+            print(f"No way to {name} found from {pt(pose)} facing {DIR_NAME[pose[2]]}. Stopped.", flush=True)
             return False
-        print(f"Way back from {pt(pose)} facing {DIR_NAME[pose[2]]}: {describe(acts)}", flush=True)
+        print(f"Way to {name} from {pt(pose)} facing {DIR_NAME[pose[2]]}: {describe(acts)}", flush=True)
         tm.log("home-plan", 0, "", describe(acts))
         try:
             for a in acts:
@@ -320,7 +321,7 @@ def drive_home(pose, boxes):
             dx, dy = DIRS[pose[2]]
             went = tm.last_drive[0] if a[0] == "move" else 0.0
             back = went - math.floor(went / H + 1e-6) * H          # back to the last half-tile point passed
-            print(f"  touch on the way back ({e}): stopped, backing up {back:.1f} cm and looking for another way",
+            print(f"  touch on the way to {name} ({e}): stopped, backing up {back:.1f} cm and looking for another way",
                   flush=True)
             tm.log("home-touch", 0, "", str(e))
             tm.wheels(-max(back, 2.0), -max(back, 2.0), tm.BACK_SPEED)
@@ -333,7 +334,7 @@ def drive_home(pose, boxes):
                 return False
             boxes = set(boxes) | {blocked}
             print(f"  square ({blocked[0]},{blocked[1]}) marked as blocked", flush=True)
-    print("Too many touches on the way back. Stopped.", flush=True)
+    print(f"Too many touches on the way to {name}. Stopped.", flush=True)
     return False
 
 

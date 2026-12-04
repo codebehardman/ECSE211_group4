@@ -16,7 +16,7 @@ Along each straight piece of street (never stopping just to look):
      The exit is the grid line between the last wall seen and the first open reading;
      if two grid lines fit, back up just far enough to tell which.
 Wall ahead: stop, look left and right, measure how far off-centre we are, pick the
-spin angle and start point for that offset (SPIN_TABLE), turn with spin-then-arc.
+stop CORNER_STOP cm before the corner-square middle and turn (corner_turn: spin, or spin-forward-spin).
 Distances: wheel encoders, snapped to the tile grid. The sensor face sits ~2.4 cm out
 from the turret pivot: measured at the start and added to every distance.
 
@@ -95,13 +95,20 @@ STRAIGHTEN_DIST = 20.0        # cm, length of the forward S-curve that fixes hea
 STRAIGHTEN_MIN = 8.0          # cm, don't bother with less room than this
 STRAIGHTEN_MAX_DEG = 10.0     # deg, most each half of the S-curve may turn (bigger errors: fixed over 2 looks)
 
-# Corner turn: spin SPIN deg, forward FWD cm, arc of radius ARC_R for the rest of 90 deg.
-# SPIN and the start point depend on how far off-centre the robot is (sim/spin_table.py):
-# (cm toward the OUTSIDE of the turn, spin deg, axle cm before the corner-tile middle)
-SPIN_TABLE = [(-6, 50, 11), (-5, 50, 11), (-4, 50, 11), (-3, 50, 11), (-2, 50, 12), (-1, 50, 12),
-              (0, 50, 12), (1, 50, 12), (2, 50, 12), (3, 42, 15), (4, 46, 13), (5, 46, 12), (6, 38, 15)]
-FWD, ARC_R = 3.0, 30.0
-START_BEFORE = 12.0           # cm, nominal: where the robot stops before the corner middle
+# Corner turn for the short body. The axle stops CORNER_STOP cm before the corner-square middle, so the
+# scoop tip (20.6 cm from the axle at its corner) clears the wall ahead while spinning:
+#   CORNER_STOP >= 20.6 - 15.24 = 5.4 cm (+ CORNER_MARGIN).
+# A plain 90 deg spin there leaves the axle CORNER_STOP cm toward the INSIDE of the new street, but the
+# wheels (22 cm wide) only have 4.2 cm of room each side: driving on, the inside wheel rubs the inside
+# corner box (checked for every stop distance). So the default turn is:
+#   "shift": spin 90 - SHIFT_DEG, drive CORNER_STOP / sin(SHIFT_DEG) cm at that angle (lands exactly on the
+#            new centre line), spin the last SHIFT_DEG. Worst clearance 1.6 cm with stop 7 / 20 deg.
+#   "spin":  plain 90 deg spin (ends CORNER_STOP cm off-centre toward the inside: rubs when driving on).
+CORNER_STYLE = "shift"        # "shift" or "spin"
+CORNER_MARGIN = 1.6           # cm kept between the scoop and the wall ahead
+CORNER_STOP = math.hypot(BODY_FRONT, NOSE_HALF) - TILE / 2 + CORNER_MARGIN   # = 7.0 cm
+SHIFT_DEG = 20.0              # deg, angle of the short forward move in the "shift" turn
+START_BEFORE = CORNER_STOP    # cm, where the robot stops before the corner middle
 
 STUCK_DIST = 6.0              # cm: wheels moved this far but the wall ahead didn't get closer = stuck
 STUCK_CHECKS = 3              # suspicions per street piece that get checked by sweeping before we give up
@@ -491,32 +498,28 @@ def locate_exit(pos, side, lo, hi, half):
 
 # ---------- corner turn ----------
 
-def corner_plan(out_offset):
-    """Spin angle and start point for this offset toward the outside of the turn."""
-    o = max(-6, min(6, int(round(out_offset))))
-    for l, spin, before in SPIN_TABLE:
-        if l == o:
-            return spin, before
-    return 50, START_BEFORE
+def shift_dist():
+    """Forward move of the "shift" turn: CORNER_STOP sideways at SHIFT_DEG off the new street."""
+    return CORNER_STOP / math.sin(math.radians(SHIFT_DEG))
 
 
-def manoeuvre_end(spin, before):
-    """Where the turn leaves the axle (left turn frame): (cm past the corner middle along the
-    new street, cm toward the inside of the corner)."""
-    x, y, th = -before, 0.0, math.radians(spin)
-    x, y = x + FWD * math.cos(th), y + FWD * math.sin(th)
-    cx, cy = x - ARC_R * math.sin(th), y + ARC_R * math.cos(th)
-    a = math.radians(90 - spin)
-    dx, dy = x - cx, y - cy
-    x, y = cx + dx * math.cos(a) - dy * math.sin(a), cy + dx * math.sin(a) + dy * math.cos(a)
-    return y, -x
+def corner_end():
+    """Where the turn leaves the axle, starting CORNER_STOP before the corner middle:
+    (cm past the corner middle along the new street, cm toward the inside of the corner)."""
+    if CORNER_STYLE == "spin":
+        return 0.0, CORNER_STOP
+    return shift_dist() * math.cos(math.radians(SHIFT_DEG)), 0.0
 
 
-def corner_turn(direction, spin):
-    """Spin-then-arc around the corner. direction: +1 = left, -1 = right."""
-    arc(0, direction * spin, TURN_SPEED)
-    wheels(FWD, FWD, APPROACH_SPEED)
-    arc(direction * ARC_R, direction * (90 - spin), DRIVE_SPEED)
+def corner_turn(direction):
+    """Turn 90 deg around the corner from CORNER_STOP before its middle. direction: +1 = left, -1 = right."""
+    if CORNER_STYLE == "spin":
+        arc(0, direction * 90, TURN_SPEED)
+        return
+    arc(0, direction * (90 - SHIFT_DEG), TURN_SPEED)
+    d = shift_dist()
+    wheels(d, d, APPROACH_SPEED)
+    arc(0, direction * SHIFT_DEG, TURN_SPEED)
 
 
 # ---------- one straight piece ----------
@@ -736,17 +739,17 @@ def map_street():
             wall_d = right if l_open else left
             off_left = offset_from(-direction, wall_d)
             out_off = -direction * off_left
-            spin, before = corner_plan(out_off)
+            before = CORNER_STOP
             print(f"{name} turn: corner middle at ~{corner_mid:.1f} cm -> {tiles} tiles "
                   f"(sides L {left} R {right}); {out_off:+.1f} cm toward the outside -> "
-                  f"spin {spin}, start {before} cm before the middle", flush=True)
+                  f"{CORNER_STYLE} turn from {before:.1f} cm before the middle", flush=True)
             log("corner-plan", corner_mid - dist_to_mid, "", "",
-                "%s, out %.1f cm, spin %d, start %d cm before (was %.1f)" % (name, out_off, spin, before, dist_to_mid))
+                "%s, out %.1f cm, %s turn from %.1f cm before (was %.1f)" % (name, out_off, CORNER_STYLE, before, dist_to_mid))
             move = dist_to_mid - before
             if abs(move) > 0.5:
                 wheels(move, move, APPROACH_SPEED)
-            corner_turn(direction, spin)
-            along, _inward = manoeuvre_end(spin, before)
+            corner_turn(direction)
+            along, _inward = corner_end()
             start_ref, from_corner = along, True
     except Timeout:
         segments.append({"tiles": None, "length_cm": None, "turn": "timeout"})

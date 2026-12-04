@@ -153,8 +153,12 @@ def overlap(a, b):
     return a[0] < b[2] - 0.01 and b[0] < a[2] - 0.01 and a[1] < b[3] - 0.01 and b[1] < a[3] - 0.01
 
 
+PLAN_X_MIN = -0.5 * T         # cm: planned moves keep the body right of this (the board left of the origin is
+                              # narrower than a full tile: a plan that drove up to (0, 0) facing -x nearly fell off)
+
+
 def inside_map(r):
-    return (r[0] >= MAP_X[0] * T - 0.01 and r[2] <= MAP_X[1] * T + 0.01 and
+    return (r[0] >= PLAN_X_MIN - 0.01 and r[2] <= MAP_X[1] * T + 0.01 and
             r[1] >= MAP_Y[0] * T - 0.01 and r[3] <= MAP_Y[1] * T + 0.01)
 
 
@@ -164,7 +168,7 @@ def foot_ok(x, y, h, boxes):
 
 
 def spin_ok(x, y, boxes):
-    if min(x - MAP_X[0] * T, MAP_X[1] * T - x, y - MAP_Y[0] * T, MAP_Y[1] * T - y) < SPIN_R:
+    if min(x - PLAN_X_MIN, MAP_X[1] * T - x, y - MAP_Y[0] * T, MAP_Y[1] * T - y) < SPIN_R:
         return False
     for b in boxes:
         x0, y0, x1, y1 = tile_rect(b)

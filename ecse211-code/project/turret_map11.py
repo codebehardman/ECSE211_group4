@@ -38,9 +38,9 @@ TOUCH_SENSOR_PORT = 4
 MOTOR_DIRECTION = -1          # drive motors mounted flipped on the old robots: CHECK on B/D (turn_calibrate11.py wheel)
 WHEEL_RADIUS = 2.10           # cm (43.2 mm wheels; 2.10 matched driven distance on the old robot)
 TRACK = 17.0                  # cm, wheel centre to wheel centre
-# Spins in place: NOT MEASURED on this robot (turn_calibrate11.py spin 90). Starting guess: effective track =
-# 1.27 x the real track, the ratio measured on the old robot.
-SPIN_TRACK = 21.6             # cm, effective track for spins (TO CALIBRATE)
+# Spins in place: turn_calibrate11.py spin 90 with 21.6 turned ~120 deg right (and came back slightly short
+# turning left) -> 2 x 16.99 cm / 2.09 rad = 16.2; 16.3 splits right and left.
+SPIN_TRACK = 16.3             # cm, effective track for spins (measured: 90 deg asked -> ~120 real with 21.6)
 SPIN_SLIP = 0.0               # cm of wheel travel lost per spin (TO CALIBRATE)
 SLIP_MIN_DEG = 30.0           # only spins at least this big get the slip allowance
 

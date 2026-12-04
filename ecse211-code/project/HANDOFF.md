@@ -1,9 +1,12 @@
-# ECSE 211 final project: mapping (Phase 1), status as of 2026-12-02
+# ECSE 211 final project: mapping (Phase 1), status as of 2026-12-04
 
 Branch `final-project-mapping`, code in `ecse211-code/project/`.
 On the robot the scripts live in `/home/pi/Documents/ecse211-code/labs/` (next to `utils/` and `stop_robot.py`).
 
 ## TL;DR
+- **The robot was rebuilt (no turret): see "Current robot" at the bottom.** `phase11.py` maps a street from
+  the entrance with a right-facing ultrasonic, a front touch sensor and two light sensors on the grid lines. The
+  sections in between describe the earlier turret robot.
 - **`turret_map.py` maps a street reliably when the robot is placed by hand at the entrance.** Three runs on the
   current winding street gave the same map every time (1.5 left, 1 right, 3 right, 1 left, 1 right, 1 left, ...).
   Problems: it runs out of time (115 s limit) before the end of a long street, and the robot ends up 5-10 cm
@@ -42,7 +45,8 @@ On the robot the scripts live in `/home/pi/Documents/ecse211-code/labs/` (next t
 | `turret_aim_check.py` | Turret + sensor only (wheels never move): sweeps the side walls and fans across ahead. `python3 turret_aim_check.py [wall_ahead_cm]`. |
 | `turret_test.py` | Turret direction test (done: left = negative). |
 | `paddle_drive_test.py` | Paddle: `collect` (drive slowly + paddle in) / `dump` (paddle out). Which spin direction collects is NOT confirmed. |
-| `turret_map11.py`, `phase11.py`, `turn_calibrate11.py` | Same as above for the rebuilt robot (see the section below). |
+| `turret_map11.py`, `phase11.py`, `turn_calibrate11.py` | The current robot (see "Current robot" below). |
+| `light_read.py`, `line_test.py`, `paddle_d_test.py` | Current robot helpers (see below). |
 | `street_map_command.py` | Old design (fixed 45-degree sensor), abandoned. |
 | `sim/` | Simulator: `python3 sim/run_sim.py --design turret --script <copy> --only 1 2 3 --seeds 10 --quiet`. It can't model slip, wheel play or collisions; to simulate `turret_map.py` copy it and set `TURRET_LEFT_SIGN = 1`, `SPIN_TRACK = 11.3`, `SPIN_SLIP = 0.0`, and the output name `street_map.json`. Results in `sim/out/` (git-ignored; check timestamps). |
 
@@ -105,28 +109,68 @@ for spins >= 30 deg); ARC_TRACK 11.3 (never measured); DRIVE_TRIM 0. `END_CHECK`
 6. Pause between phases + resume on command (touch sensor on S1 or a key press), then Phase 2: paddle direction,
    pickup test with pom-poms (incl. next to walls), drop-off, no wall contact allowed (-2 each).
 
-## Rebuilt robot (2026-12-03): `turret_map11.py`, `phase11.py`, `turn_calibrate11.py`
-The old files stay unchanged for the old body. The new files are the same code with the new body:
-- Body (from the axle middle): front tip 20 cm, back ~3 cm, widest 22 cm (at the wheels), scoop 10 cm wide,
-  track 17 cm, same wheels, ultrasonic 9.5 cm ahead and 4.5 cm RIGHT of the centre line (`US_RIGHT`), on the
-  turret. Ports assumed unchanged (A left, B paddle,
-  C turret, D right, S2 ultrasonic): **confirm before running**.
-- **Spins are NOT calibrated** for the new body: `SPIN_TRACK = 21.6` is a guess (the old robot's ratio of effective
-  to real track, 1.27, times 17 cm). Run `turn_calibrate11.py spin 90` first and fit SPIN_TRACK. Arc track = 17 (unmeasured).
-- **Corners:** the scoop tip reaches 20.6 cm from the axle, so the axle must stop at least 5.4 cm before the corner
-  middle to clear the wall ahead. A plain 90 deg spin there leaves the axle that far toward the inside of the new
-  street, but the 22 cm wheels only have 4.2 cm of room, so the inside wheel rubs the inside corner box when driving
-  on (true for any stop distance). Default turn (`CORNER_STYLE = "shift"`): stop 7.0 cm before the middle, spin 70,
-  forward 20.4 cm, spin 20: ends on the new centre line 19.2 cm along, worst clearance 1.6 cm (geometry check with
-  these measurements). `CORNER_STYLE = "spin"` = plain 90 deg spin.
-- **Stall stop** on all driving (street and open floor): wheels turning < 15% of the commanded amount over 0.6 s ->
-  motors stop, script ends.
-- **Position checks on the way back:** before each leg >= 30 cm, a known wall box beside the path (<= 35 cm) is swept
-  for heading + sideways error (spin back if a spin fits, S-curve onto the line), and a box face straight ahead
-  (<= 80 cm) corrects the leg length.
-- Open-floor TRAVEL_TRIM 0 and APPROACH_SPIN 90 (the old robot's 0.01 / 86 don't apply). Nothing tested on the robot yet.
-- Suggested order: confirm ports -> `turn_calibrate11.py spin 90` (and `arc`) -> `turret_map11.py` on a street with
-  the robot placed at the entrance -> `phase11.py ... approach` -> full `phase11.py`.
+## Current robot (rebuilt, no turret, 2026-12-04): `phase11.py` + `turret_map11.py`
+This is the build being worked on. Everything above about the turret robot is history.
+
+**Hardware**
+- Ports: **B = left wheel, D = right wheel** (`MOTOR_DIRECTION = -1`), **C = paddle** (not used in mapping; spins
+  fine at 450 deg/s, which direction collects is not confirmed), A empty.
+- Sensors: **S1 = left light sensor (EV3 colour)**, **S2 = right light sensor (NXT colour, "RGB")**, both 7 cm ahead
+  of the axle pointing down, ~18.5 cm apart; **S3 = EV3 ultrasonic, fixed, pointing straight RIGHT**, face 7 cm right
+  of the centre line, housing 10-15.5 cm ahead of the axle (centred in a street it reads ~8.2 cm; measured 7.6);
+  **S4 = touch sensor** at the front tip (6.5 cm off centre).
+- Body: axle to front tip 20 cm, to back ~3 cm, widest 22 cm (back wheels), track 17 cm. Front width not measured
+  (14 cm assumed). Only ~4.2 cm per side in a street when centred.
+- Wheel radius 2.065 cm (grid lines 30.48 cm apart read 31.0 cm with the old 2.10). Spins: `SPIN_TRACK = 16.7`
+  (measured: 90 deg asked -> ~120 with 21.6, ~88 with 16.3).
+
+**Light sensors (grid lines are dark blue on light blue)**
+- Left EV3 in **reflected-red** mode: floor ~21, line ~11-12 -> threshold 17. Its colour/RGB and raw modes update
+  too rarely while driving (they missed lines), so only reflected red works.
+- Right NXT with the **red LED** (`SENSOR_TYPE.NXT_COLOR_RED`, raw 0-1023): floor ~488, line ~401-409 -> threshold
+  445. The `NXTColorSensor` class in `utils/brick.py` only offers full-colour mode; set the type directly.
+- Mounting offset: on a line the left sensor triggers `LIGHT_OFFSET = -0.1` cm later than the right when square
+  (average of the line test; uncertain by +-0.5 cm = +-1.5 deg). Sides confirmed (S1 is left).
+
+**How the mapping works** (`phase11.py [s1x s1y s2x s2y]`, robot placed by hand: axle on the entrance line,
+centred, facing in). Mapping only for now: no driving from or back to the origin.
+- Follows the right wall with the ultrasonic. Target = halfway between the start reading and the centred reading.
+  Steering asks for an angle toward/away from the wall (2 deg per cm, max 8 deg) and corrects for the sensor being
+  ahead of the axle.
+- **Every grid line** both light sensors cross resets the along-street position to that line (street lengths come
+  from the lines) and sets the heading from the left/right timing.
+- **Wall ahead** (touch sensor) with a wall on the right = left corner; right wall gone (confirmed over 3 cm) = drive
+  on looking for a wall ahead: bump = right corner, none = end of street. A bump > 4 cm from a grid line, or while
+  > 10 deg crooked, stops the run as "not a street wall".
+- **Corner turn:** back up from the bump to 7.5 cm before the corner middle, spin part-way, drive, spin the rest:
+  left 70 + 20 deg ending 2 cm inside, right 69 + 21 deg ending centred. Both turns are scaled by
+  `TURN_SCALE = 0.95` (hand-tuned: they overturned on the street). ~1.5 cm worst clearance on paper.
+- After a turn the wall counts up to 3 cm above its first reading until the robot is back near the target (fixed a
+  false "end of street" after left turns).
+- Stall stop: wheels below 7.5% of the commanded amount for 1.2 s (loosened: wires dragging on walls). 180 s limit.
+- Output: printed map (relative and, with s1/s2, in grid coordinates), `phase11_map.json`, every reading in
+  `phase11_log.csv`.
+
+**Test history (real robot)**
+- 2026-12-03, before the light sensors: with the ultrasonic 11.3 cm out, mapped 1.5 R, 1 L, 3 R, 2 R correctly (the
+  run ended at a hand placed in the way). The sensor scraped on turns, so it was moved in to 7 cm.
+- 2026-12-04: line test (`line_test.py`, 100 cm at 100 deg/s): both sensors caught 4 of 4 lines.
+- **Not yet run on the street:** the grid-line corrections, the 7 cm sensor position and the new wheel radius.
+
+**Helper scripts**
+| File | What it is |
+|---|---|
+| `light_read.py [label]` | Sensors only, no motors: both light sensors (all modes) and the ultrasonic. |
+| `line_test.py [cm] [speed]` | Drives straight across grid lines, reports where each sensor saw each line. |
+| `turn_calibrate11.py` | `wheel`, `spin [deg] [leftfirst]`, `arc`, `straight` for this robot. |
+| `paddle_d_test.py [speed]` | Spins only the paddle (port C) for up to 15 s. |
+
+**Next steps**
+1. Full `phase11.py` run on a street; check in `phase11_log.csv` that lines are found ("line" rows) and the
+   corrections are small.
+2. If the heading from lines looks biased, refine `LIGHT_OFFSET` (compare with the wall-following heading).
+3. Retune `TURN_SCALE` if turns still over/under-turn.
+4. Origin -> entrance and back (as `phase1.py` did for the turret robot), then Phase 2 (paddle).
 
 ## Questions for the TA
 - Is "s1 on the left when facing into the street" a fixed rule? Robot start pose at the origin?

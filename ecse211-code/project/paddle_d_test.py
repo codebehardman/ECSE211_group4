@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Paddle motor check on the rebuilt robot: spins ONLY motor D (the paddle is now on port D)
+Paddle motor check on the rebuilt robot: spins ONLY motor C (the paddle is on port C; D is now the right wheel)
 at PADDLE_SPEED for up to RUN_TIME s, then stops by itself. No other motor is created.
 Prints the encoder every second and the total change at the end (sign = direction).
 Ctrl+C or `pkill -f paddle_d_test.py` stops it; reset_brick() always runs.
@@ -13,7 +13,7 @@ import sys
 import time
 from utils.brick import Motor, reset_brick
 
-PADDLE_PORT = "D"
+PADDLE_PORT = "C"
 PADDLE_SPEED = 300            # deg/s
 RUN_TIME = 15.0               # s, max
 

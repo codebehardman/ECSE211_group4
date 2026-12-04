@@ -267,14 +267,18 @@ def main():
         tm.t_start = time.time()
         if full:
             tm.TIME_LIMIT = TIME_LIMIT_FULL
-            for turn, nh, d, st in approach:
+            for i, (turn, nh, d, st) in enumerate(approach):
                 if turn:
                     tm.spin(turn)
+                if i == len(approach) - 1:            # turned towards the street: paddle on for the drive in
+                    paddle.set_dps(speed)
+                    print(f"Paddle on at {speed:g} deg/s (facing the street)", flush=True)
                 tm.drive_straight(d, abs(st - round(st)) > 0.25, tm.OPEN_SPEED)
             print(f"At the entrance ({time.time() - tm.t_start:.1f} s)", flush=True)
 
-        paddle.set_dps(speed)
-        print(f"Paddle on at {speed:g} deg/s", flush=True)
+        if not full:
+            paddle.set_dps(speed)
+            print(f"Paddle on at {speed:g} deg/s", flush=True)
         found, points, status = tm.map_street(expected=segs)    # same driving as the mapping, map as a check
         paddle.set_dps(0)
         print(f"Street done ({status}, {time.time() - tm.t_start:.1f} s), paddle off", flush=True)

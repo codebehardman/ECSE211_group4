@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
-Turn calibration for the REBUILT robot (turret_map11.py / phase11.py; track 17 cm). One test per run:
+Turn calibration for the REBUILT robot (turret_map11.py / phase11.py; track 17 cm; left wheel B,
+right wheel D). One test per run:
 
-    python3 turn_calibrate11.py wheel   # motor A alone forward 1 s, pause, motor D alone forward 1 s
+    python3 turn_calibrate11.py wheel   # motor B (left) alone forward 1 s, pause, motor D (right) alone forward 1 s
+                                        # -> both should push the robot FORWARD, else MOTOR_DIRECTION is wrong
     python3 turn_calibrate11.py spin    # spin 90 deg RIGHT in place, pause 5 s, spin 90 deg LEFT back
-    python3 turn_calibrate11.py spin 50 # same with another angle (the corner turn spins ~50 deg)
-    python3 turn_calibrate11.py spin 50 leftfirst   # LEFT first, then RIGHT back
+    python3 turn_calibrate11.py spin 70 # same with another angle (the corner turn spins 70 then 20 deg)
+    python3 turn_calibrate11.py spin 70 leftfirst   # LEFT first, then RIGHT back
     python3 turn_calibrate11.py arc     # arc of radius 30 cm, 90 deg to the RIGHT (the corner-turn arc)
     python3 turn_calibrate11.py straight [speed]   # drive 100 cm straight (default 150 deg/s)
 
@@ -21,7 +23,7 @@ import sys
 import time
 from utils.brick import Motor, reset_brick
 
-LEFT_MOTOR_PORT = "A"
+LEFT_MOTOR_PORT = "B"
 RIGHT_MOTOR_PORT = "D"
 MOTOR_DIRECTION = -1
 STRAIGHT_KP = 2.0             # deg/s per wheel-degree of error, keeping the encoder ratio while driving straight

@@ -50,12 +50,12 @@ BODY_BACK = 3.0               # cm, axle to the back
 BODY_HALF = 11.0              # cm, half the widest part (22 cm at the back wheels)
 NOSE_HALF = 7.0               # cm, half the width of the front (NOT MEASURED: touch sensor is 6.5 cm off centre)
 US_AHEAD = 12.75              # cm, ultrasonic (middle) ahead of the axle; its housing spans SENSOR_X
-US_RIGHT = 11.3               # cm, ultrasonic face right of the centre line (points straight right; measured):
-                              # centred in a street it reads 15.24 - 11.3 = ~3.9 cm
+US_RIGHT = 7.0                # cm, ultrasonic face right of the centre line (points straight right; moved in from
+                              # 11.3 on 2026-12-04): centred in a street it reads 15.24 - 7 = ~8.2 cm
 SENSOR_X = (10.0, 15.5)       # cm ahead of the axle, front-to-back extent of the sensor housing (measured)
 
 TILE = 30.48
-CENTRED = TILE / 2 - US_RIGHT   # = 3.9 cm, what the sensor reads with the robot centred
+CENTRED = TILE / 2 - US_RIGHT   # = 8.2 cm, what the sensor reads with the robot centred
 
 DRIVE_SPEED = 150             # deg/s, wall following
 SLOW_SPEED = 70               # deg/s, nose near a grid line where a wall ahead could be (bump coming)
@@ -91,10 +91,8 @@ WALL_END_LAG = 1.5            # cm, the beam still sees the wall this far past i
 # ---- corners ----
 # Turn: from "stop" cm before the corner-square middle, spin 90 - shift, drive forward so the axle ends "inside" cm
 # toward the inside of the new street, spin shift. Checked against the walls with this body (front 14 cm wide)
-# plus the sensor housing (x 10-15.5 cm, 11.3 cm out on the right):
-#   LEFT  (sensor on the outside; it nears the old wall ahead at the start of the 2nd spin, so end 2 cm inside):
-#         worst clearance 1.3 cm, still clear with spins 3% off. Ending centred would leave ~0.1 cm.
-#   RIGHT (sensor on the inside): 1.5 cm, ending centred (ending inside would put the sensor under its 3 cm minimum).
+# plus the ultrasonic housing (x 10-15.5 cm) and the light sensors (7 cm ahead, +-10.5 cm). Set when the ultrasonic
+# stuck out 11.3 cm (left turns had to end 2 cm inside); with it at 7 cm both turns have ~1.55 cm. Kept as tuned.
 CORNER = {+1: {"stop": 7.5, "shift": 20.0, "inside": 2.0},      # left
           -1: {"stop": 7.5, "shift": 21.0, "inside": 0.0}}      # right
 # Hand-set: both spins of a turn are multiplied by this. Left turns overturned on the street (robot leaned left

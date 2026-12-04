@@ -4,9 +4,12 @@ Paddle motor check on the rebuilt robot: spins ONLY motor D (the paddle is now o
 at PADDLE_SPEED for up to RUN_TIME s, then stops by itself. No other motor is created.
 Prints the encoder every second and the total change at the end (sign = direction).
 Ctrl+C or `pkill -f paddle_d_test.py` stops it; reset_brick() always runs.
+
+    python3 paddle_d_test.py [speed]     (deg/s, 50-600, default 300)
 """
 
 import signal
+import sys
 import time
 from utils.brick import Motor, reset_brick
 
@@ -20,6 +23,15 @@ def on_sigterm(signum, frame):
 
 
 def main():
+    speed = PADDLE_SPEED
+    if len(sys.argv) > 1:
+        try:
+            speed = float(sys.argv[1])
+        except ValueError:
+            speed = -1
+        if not 50 <= speed <= 600:
+            print("speed must be 50-600 deg/s. No motor started.")
+            return
     signal.signal(signal.SIGTERM, on_sigterm)
     paddle = Motor(PADDLE_PORT)
     e0 = None
@@ -27,8 +39,8 @@ def main():
     t0 = time.time()
     try:
         e0 = paddle.get_encoder()
-        print(f"motor {PADDLE_PORT} at {PADDLE_SPEED} deg/s for up to {RUN_TIME:g} s, start encoder {e0}", flush=True)
-        paddle.set_dps(PADDLE_SPEED)
+        print(f"motor {PADDLE_PORT} at {speed:g} deg/s for up to {RUN_TIME:g} s, start encoder {e0}", flush=True)
+        paddle.set_dps(speed)
         next_log = 1.0
         while time.time() - t0 < RUN_TIME:
             if time.time() - t0 >= next_log:

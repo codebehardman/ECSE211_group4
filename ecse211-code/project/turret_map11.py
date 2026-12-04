@@ -95,6 +95,10 @@ WALL_END_LAG = 1.5            # cm, the beam still sees the wall this far past i
 #   RIGHT (sensor on the inside): 1.5 cm, ending centred (ending inside would put the sensor under its 3 cm minimum).
 CORNER = {+1: {"stop": 7.5, "shift": 20.0, "inside": 2.0},      # left
           -1: {"stop": 7.5, "shift": 21.0, "inside": 0.0}}      # right
+# Hand-set: both spins of a turn are multiplied by this. Left turns overturned on the street (robot leaned left
+# after them), so they are cut a bit.
+TURN_SCALE = {+1: 0.95,       # left: 70 + 20 deg -> 66.5 + 19 deg
+              -1: 1.00}       # right
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop
@@ -283,10 +287,11 @@ def corner_turn(direction):
     """From CORNER[direction]["stop"] before the corner middle: spin 90 - shift, forward, spin shift.
     direction: +1 = left, -1 = right."""
     sh = CORNER[direction]["shift"]
-    spin(direction * (90 - sh))
+    k = TURN_SCALE[direction]
+    spin(direction * (90 - sh) * k)
     d = shift_dist(direction)
     wheels(d, d, SLOW_SPEED)
-    spin(direction * sh)
+    spin(direction * sh * k)
 
 
 # ---------- grid ----------

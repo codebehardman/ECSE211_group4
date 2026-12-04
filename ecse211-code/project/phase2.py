@@ -62,9 +62,9 @@ def drive_piece(ref, half, target, stop_at, first):
         raise tm.Unexpected("bumped into something at %.1f cm (nose), before the planned stop at %.1f"
                             % (where[0] if isinstance(where, tuple) else where, stop_at + tm.TOUCH_AHEAD))
     rest = stop_at - p
-    tm.log("straight", p, "", "wall gone, straight %.1f cm to %.1f" % (rest, stop_at))
-    if rest > 0.5 and tm.wheels(rest, rest, tm.SLOW_SPEED, watch_touch=True):
-        raise tm.Unexpected("bumped into something driving straight to %.1f" % stop_at)
+    tm.log("straight", p, "", "wall gone, straight %.1f cm to %.1f (steering by the grid lines)" % (rest, stop_at))
+    if rest > 0.5:
+        tm.drive_straight(rest, half, tm.SLOW_SPEED)   # steers straight, lines fix it; a touch stops the run
     return stop_at
 
 
@@ -84,6 +84,8 @@ def drive_street(segs, target):
         ref, half = tm.corner_end(d)[0] - lost, True
         first = tm.us_median(5)
         tm.log("after-turn", 0, first, "")
+        moved, first = tm.sidestep_if_close(first, target)
+        ref += moved
 
 
 def street_points(segs):
@@ -279,26 +281,19 @@ def main():
         if not full:
             paddle.set_dps(speed)
             print(f"Paddle on at {speed:g} deg/s", flush=True)
-        found, points, status = tm.map_street(expected=segs)    # same driving as the mapping, map as a check
+        start = tm.us_median(7)
+        if start is not None and tm.TARGET_RANGE[0] <= start <= tm.TARGET_RANGE[1]:
+            target = (start + tm.CENTRED) / 2
+        else:
+            target = tm.CENTRED
+        print(f"Start: right wall {start} cm, holding {target:.1f}", flush=True)
+        tm.log("start", 0, start, "target %.1f" % target)
+        # the map gives every corner: stop at each turn start and turn in steps (no bump into the wall ahead);
+        # wall following, grid lines, sidestep after a turn, touch / stall rules as in the mapping
+        drive_street(segs, target)
         paddle.set_dps(0)
-        print(f"Street done ({status}, {time.time() - tm.t_start:.1f} s), paddle off", flush=True)
-        same = [(f["tiles"], f["turn"]) for f in found] == [(s["tiles"], s["turn"]) for s in segs]
-        print("Street as driven: " + ", ".join(f"{f['tiles']} {f['turn']}" for f in found) +
-              (" (same as the map)" if same else "  -- NOT the same as the map"), flush=True)
-        tm.log("street", 0, "", "driven %s, map %s" % ([(f["tiles"], f["turn"]) for f in found],
-                                                       [(s["tiles"], s["turn"]) for s in segs]))
-        if status != "end":
-            print("The street wasn't finished: stopping here.", flush=True)
-            return 0
-        a_, b_ = points[-2], points[-1]                # back onto the exit line
-        back = tm.ahead_end[0] - math.hypot(b_[0] - a_[0], b_[1] - a_[1])
-        if back > 0.3:
-            tm.wheels(-back, -back, tm.BACK_SPEED)
+        print(f"Street done ({time.time() - tm.t_start:.1f} s), paddle off", flush=True)
         if not full:
-            return 0
-        if not same:
-            print("Driven street differs from the map: not planning the open-floor trips on it. Stopped.",
-                  flush=True)
             return 0
 
         pose = [exit_[0], exit_[1], h_out]

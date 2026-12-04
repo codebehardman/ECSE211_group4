@@ -775,6 +775,34 @@ def drive_straight(dist, half, speed=None):
         time.sleep(0.01)
 
 
+def sidestep_if_close(d, expect):
+    """After a turn: if the right wall reads more than SIDESTEP_MIN closer than expect (wheels and motors stick
+    out on that side), sidestep left: spin SIDESTEP_DEG left, forward, spin back. Returns (cm moved along the
+    street, new right-wall reading)."""
+    if not (d is None or (d <= WALL_MAX and d < expect - SIDESTEP_MIN)):
+        return 0.0, d
+    gap = expect - (d if d is not None else US_MIN) - 1.0     # a reading right after a turn is often low from
+                                                              # the angle too: don't overshoot
+    fwd = min(gap / math.sin(math.radians(SIDESTEP_DEG)), SIDESTEP_MAX)
+    print(f"  right wall too close after the turn ({d} cm, want ~{expect:.1f}): sidestepping "
+          f"{fwd * math.sin(math.radians(SIDESTEP_DEG)):.1f} cm left", flush=True)
+    touched_s, turned = spin_tracked(SIDESTEP_DEG)
+    went = 0.0
+    if not touched_s:
+        e0 = encoders()
+        touched_s = wheels(fwd, fwd, SLOW_SPEED)              # stops on a touch
+        went = travel_since(e0)
+    if touched_s:                                             # something ahead: off it, then straighten up
+        log("sidestep", 0, "", "touch during the sidestep: backing off %.1f" % TOUCH_BACKOFF)
+        wheels(-TOUCH_BACKOFF, -TOUCH_BACKOFF, BACK_SPEED)
+        went -= TOUCH_BACKOFF
+    spin_tracked(-turned)
+    moved = went * math.cos(math.radians(turned))
+    d = us_median(5)
+    log("sidestep", moved, d, "moved %.1f cm left, %.1f along" % (went * math.sin(math.radians(turned)), moved))
+    return moved, d
+
+
 # ---------- mapping ----------
 
 def map_street(expected=None):
@@ -897,28 +925,8 @@ def map_street(expected=None):
                                  % (d, expect))
             if d is None:
                 log("after-turn", 0, "", "too close to read: the wall following steers away")
-            if d is None or (d <= WALL_MAX and d < expect - SIDESTEP_MIN):
-                # too close to the right wall (wheels and motors stick out on that side): sidestep left first
-                gap = expect - (d if d is not None else US_MIN) - 1.0   # a reading right after a turn is often
-                                                                        # low from the angle too: don't overshoot
-                fwd = min(gap / math.sin(math.radians(SIDESTEP_DEG)), SIDESTEP_MAX)
-                print(f"  right wall too close after the turn ({d} cm, want ~{expect:.1f}): sidestepping "
-                      f"{fwd * math.sin(math.radians(SIDESTEP_DEG)):.1f} cm left", flush=True)
-                touched_s, turned = spin_tracked(SIDESTEP_DEG)
-                went = 0.0
-                if not touched_s:
-                    e0 = encoders()
-                    touched_s = wheels(fwd, fwd, SLOW_SPEED)  # stops on a touch
-                    went = travel_since(e0)
-                if touched_s:                                 # something ahead: off it, then straighten up
-                    log("sidestep", along, "", "touch during the sidestep: backing off %.1f" % TOUCH_BACKOFF)
-                    wheels(-TOUCH_BACKOFF, -TOUCH_BACKOFF, BACK_SPEED)
-                    went -= TOUCH_BACKOFF
-                spin_tracked(-turned)
-                along += went * math.cos(math.radians(turned))
-                d = us_median(5)
-                log("sidestep", along, d, "moved %.1f cm left, %.1f along" %
-                    (went * math.sin(math.radians(SIDESTEP_DEG)), went * math.cos(math.radians(SIDESTEP_DEG))))
+            moved, d = sidestep_if_close(d, expect)
+            along += moved
             origin = world(tiles * TILE)
             h = (h + direction) % 4
             start_ref, half = along, True

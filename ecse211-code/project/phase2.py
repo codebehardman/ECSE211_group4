@@ -3,7 +3,7 @@
 ECSE 211 Phase 2 for the rebuilt robot (first version): drive through the street mapped by phase11.py
 with the paddle wheel spinning.
 
-    python3 phase2.py [map.json] [paddle_speed]      default phase11_map.json, 440 deg/s
+    python3 phase2.py [map.json] [paddle_speed]      default phase11_map.json, 700 deg/s
 
 Place the robot like for the mapping: axle on the entrance line, centred, facing into the street.
 It reads the street pieces from the map, starts the paddle (motor C), and drives each piece to its known
@@ -22,7 +22,7 @@ from utils.brick import (Motor, EV3UltrasonicSensor, TouchSensor, EV3ColorSensor
 import turret_map11 as tm
 
 PADDLE_PORT = "C"
-PADDLE_SPEED = 440            # deg/s (positive direction; which way collects is not confirmed)
+PADDLE_SPEED = 700            # deg/s (positive direction; which way collects is not confirmed)
 T = tm.TILE
 
 
@@ -58,8 +58,8 @@ def main():
     if not segs or segs[-1]["turn"] != "end" or any(s["turn"] not in ("left", "right") for s in segs[:-1]):
         print(f"The map in {path} isn't a finished street (pieces: {segs}). No motors started.")
         return 2
-    if not 50 <= speed <= 600:
-        print("paddle speed must be 50-600 deg/s. No motors started.")
+    if not 50 <= speed <= 700:
+        print("paddle speed must be 50-700 deg/s. No motors started.")
         return 2
     print("Route: " + ", ".join(f"{s['tiles']} tiles then {s['turn']}" for s in segs), flush=True)
 

@@ -81,6 +81,7 @@ WALL_END_LAG = 1.5            # cm, the beam still sees the wall this far past i
 CORNER_MARGIN = 1.5           # cm
 CORNER_STOP = math.hypot(BODY_FRONT, NOSE_HALF) - TILE / 2 + CORNER_MARGIN   # = 7.5 cm
 SHIFT_DEG = 20.0              # deg
+BUMP_BACK = CORNER_STOP - (BODY_FRONT - TILE / 2)   # = 2.7 cm: from "nose on the wall ahead" back to the turn start
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
 TOUCH_TOL = 7.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 
@@ -279,3 +280,197 @@ def next_grid(x, half):
     """First grid position at or ahead of x."""
     k = math.ceil(x / TILE - (0.5 if half else 0.0) - 1e-9)
     return (k + (0.5 if half else 0.0)) * TILE
+
+
+# ---------- one straight piece: follow the right wall ----------
+
+def fit_slope(pts):
+    n = len(pts)
+    if n < 4:
+        return None
+    mp = sum(p for p, _ in pts) / n
+    md = sum(d for _, d in pts) / n
+    var = sum((p - mp) ** 2 for p, _ in pts)
+    if var < 1.0:
+        return None
+    return sum((p - mp) * (d - md) for p, d in pts) / var
+
+
+def follow_wall(start_ref, half, target):
+    """
+    Follow the right wall from start_ref (axle position in this street piece's frame: 0 = entrance
+    line; after a corner: cm past the corner middle). half: grid lines at (k + 1/2) tiles.
+    Returns ("bump", pos, nose) when the touch sensor fires with the wall still on the right (left turn),
+    or ("open", pos, wall_end) when the right wall is gone (right turn or end of street).
+    """
+    e0 = encoders()
+    pos = lambda: start_ref + travel_since(e0)
+    hist = []                       # (pos, reading) good wall readings, for the angle to the wall
+    recent = []                     # last good readings, for a running median
+    last_good = target
+    open_since = None               # position where the wall first read as gone
+    stall = StallWatch()
+    while True:
+        check_time()
+        p = pos()
+        raw = us_raw()
+        if touched():
+            stop(0.1)
+            p = pos()
+            wall_there = open_since is None
+            log("bump", p, raw, "wall on the right: %s" % wall_there)
+            if not wall_there:
+                raise Unexpected("touch sensor pressed at %.1f cm with no wall on the right" % p)
+            nose = p + BODY_FRONT
+            g = nearest_grid(nose, half)
+            if abs(nose - g) > TOUCH_TOL:
+                raise Unexpected("bump at %.1f cm, %.1f cm from any grid line: not a street wall" % (nose, abs(nose - g)))
+            return ("bump", p, nose)
+        corr = 0.0
+        if raw is None:
+            log("follow", p, "", "impossible reading (too close?)")
+            corr = -MAX_CORR / 2                         # too close to read: steer left, away from the wall
+        elif raw <= WALL_MAX:
+            if hist and abs(raw - last_good) > GLITCH_JUMP:
+                log("follow", p, raw, "glitch, ignored")
+            else:
+                if open_since is not None:
+                    log("follow", p, raw, "wall back after %.1f cm" % (p - open_since))
+                open_since = None
+                last_good = raw
+                hist.append((p, raw))
+                recent = (recent + [raw])[-3:]
+        else:
+            if open_since is None:
+                open_since = p
+                log("follow", p, raw, "no wall")
+            confirm = OPEN_CONFIRM_CLOSE if last_good < target - TOO_CLOSE else OPEN_CONFIRM
+            if p - open_since >= confirm:
+                stop(0.1)
+                wall_end = open_since + US_AHEAD - WALL_END_LAG
+                log("wall-end", pos(), raw, "wall gone since %.1f -> wall ended at %.1f" % (open_since, wall_end))
+                return ("open", pos(), wall_end)
+            if last_good < target - TOO_CLOSE:
+                corr = -MAX_CORR / 2                     # was too close: probably a lost echo, steer away
+        if open_since is None and raw is not None and recent:
+            while len(hist) > 2 and hist[-1][0] - hist[0][0] > SLOPE_WINDOW:
+                hist.pop(0)
+            slope = fit_slope(hist)
+            heading = 0.0
+            if slope is not None:
+                heading = math.degrees(math.atan(slope))  # + = moving away from the wall (pointing left)
+                if abs(heading) > MAX_HEADING:
+                    heading = 0.0
+            d = sorted(recent)[len(recent) // 2]
+            corr = KP * (d - target) + KH * heading     # + = turn right, toward the wall
+            corr = max(-MAX_CORR, min(MAX_CORR, corr))
+            log("follow", p, raw, "d %.1f heading %.1f corr %.0f" % (d, heading, corr))
+        nose = p + BODY_FRONT
+        speed = SLOW_SPEED if next_grid(nose, half) - nose < SLOW_BEFORE else DRIVE_SPEED
+        set_speeds(speed + corr, speed - corr)
+        stall.update(speed)
+        time.sleep(0.02)
+
+
+def drive_to_turn_start(pos_now, stop_at):
+    """
+    After the right wall ended: drive straight from pos_now to stop_at (axle, same frame), watching the
+    touch sensor. Returns True if it bumped the wall ahead on the way (we were further on than we thought).
+    """
+    dist = stop_at - pos_now
+    if dist < -0.5:
+        wheels(dist, dist, BACK_SPEED)
+        return False
+    if dist <= 0.5:
+        return False
+    hit = wheels(dist, dist, SLOW_SPEED, watch_touch=True)
+    if hit:
+        log("bump", pos_now, "", "wall ahead while driving to the right turn")
+    return hit
+
+
+# ---------- mapping ----------
+
+def map_street():
+    """
+    Map from the entrance (robot placed by hand). Returns (segments, points, status):
+    points are the entrance, every corner middle and the exit, in cm in the street's own frame
+    (entrance at (0, 0), street going +x); status "end", "timeout", "stuck" or "unexpected".
+    """
+    segments = []
+    points = [(0.0, 0.0)]
+    target = us_median(7)
+    print(f"Start: right wall reads {target} cm", flush=True)
+    log("start", 0, target, "")
+    if target is None or not TARGET_RANGE[0] <= target <= TARGET_RANGE[1]:
+        print(f"Right wall reading {target} is not believable (expected {TARGET_RANGE[0]}-{TARGET_RANGE[1]} cm): "
+              "is the robot in the street, next to the right wall? Not mapping.", flush=True)
+        return segments, points, "unexpected"
+
+    origin, h = (0.0, 0.0), 0                         # this piece's frame: origin, direction (0 +x, 1 +y, ...)
+    dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+    start_ref, half = 0.0, False
+
+    def add(tiles, turn, measured):
+        segments.append({"tiles": tiles, "length_cm": round(tiles * TILE, 1), "turn": turn,
+                         "measured_cm": round(measured, 1)})
+
+    def world(along):
+        dx, dy = dirs[h]
+        return (origin[0] + dx * along, origin[1] + dy * along)
+
+    try:
+        while len(segments) < MAX_SEGMENTS:
+            kind, p, where = follow_wall(start_ref, half, target)
+            if kind == "bump":
+                wall = nearest_grid(where, half)              # the wall ahead is on a grid line
+                corner_mid = wall - TILE / 2
+                tiles = snap(corner_mid, not half)
+                add(tiles, "left", corner_mid)
+                points.append(world(tiles * TILE))
+                print(f"Left turn: bump at {where:.1f} cm -> corner middle {tiles} tiles; "
+                      f"backing up {BUMP_BACK:.1f} cm", flush=True)
+                log("left-turn", p, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (where, wall, corner_mid))
+                wheels(-BUMP_BACK, -BUMP_BACK, BACK_SPEED)   # nose on the wall -> axle CORNER_STOP before the middle
+                corner_turn(1)
+                direction = 1
+            else:
+                g = nearest_grid(where, half)                 # the right wall ends on a grid line
+                corner_mid = g + TILE / 2
+                print(f"Right wall ended at {where:.1f} cm -> grid line {g / TILE:.1f} tiles; turning right", flush=True)
+                if drive_to_turn_start(p, corner_mid - CORNER_STOP):
+                    # bumped the wall ahead on the way: nose on the wall -> back up to the turn start
+                    log("right-turn", p, "", "bumped the wall ahead early: backing up %.1f cm" % BUMP_BACK)
+                    wheels(-BUMP_BACK, -BUMP_BACK, BACK_SPEED)
+                corner_turn(-1)
+                d = us_median(5)
+                log("right-turn", 0, d, "after the turn")
+                if d is None or d > WALL_MAX:
+                    tiles = snap(g, half)
+                    add(tiles, "end", g)
+                    points.append(world(tiles * TILE))
+                    print(f"No wall on the right after turning: END of street at {tiles} tiles", flush=True)
+                    return segments, points, "end"
+                tiles = snap(corner_mid, not half)
+                add(tiles, "right", corner_mid)
+                points.append(world(tiles * TILE))
+                print(f"Wall on the right ({d} cm): corner, middle at {tiles} tiles", flush=True)
+                direction = -1
+            origin = world(tiles * TILE)
+            h = (h + direction) % 4
+            along, _ = corner_end()
+            start_ref, half = along, True
+    except Timeout:
+        print("Time limit reached", flush=True)
+        return segments, points, "timeout"
+    except Stuck as e:
+        stop(0.1)
+        log("STUCK", 0, "", str(e))
+        print(f"STUCK: {e}. Stopped.", flush=True)
+        return segments, points, "stuck"
+    except Unexpected as e:
+        stop(0.1)
+        log("UNEXPECTED", 0, "", str(e))
+        print(f"STOPPED: {e}", flush=True)
+        return segments, points, "unexpected"
+    return segments, points, "timeout"

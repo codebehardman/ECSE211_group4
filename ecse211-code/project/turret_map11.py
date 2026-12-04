@@ -70,6 +70,8 @@ WALL_MAX = 25.0               # cm, a reading above this = no wall on the right
 TARGET_RANGE = (2.5, 15.0)    # cm, believable start reading (centred: ~6)
 WALL_ABOVE = 4.5              # cm: a wall beside the robot can't read more than this above the target (the 22 cm
                               # back would be against the left wall first): further = not the wall beside us
+AFTER_TURN_ALLOW = 3.0        # cm: right after a turn the robot can be crooked / off-centre, so the wall counts up to
+                              # this above its first reading, until the robot is back within WALL_ABOVE of the target
 GLITCH_JUMP = 6.0             # cm, a wall reading this far from the last good one is ignored as a glitch
 # Steering: the distance error asks for an angle toward / away from the wall (K_ANGLE deg per cm, at most
 # MAX_APPROACH deg), and the wheels steer to that angle. So a big error (e.g. 10 cm too far after a bad turn)
@@ -98,7 +100,7 @@ CORNER = {+1: {"stop": 7.5, "shift": 20.0, "inside": 2.0},      # left
 # Hand-set: both spins of a turn are multiplied by this. Left turns overturned on the street (robot leaned left
 # after them), so they are cut a bit.
 TURN_SCALE = {+1: 0.95,       # left: 70 + 20 deg -> 66.5 + 19 deg
-              -1: 0.97}       # right: 69 + 21 deg -> 66.9 + 20.4 deg (ended too far inside, sensor scratched)
+              -1: 0.95}       # right: 69 + 21 deg -> 65.6 + 20.0 deg (ended too far inside, sensor scratched)
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop
@@ -333,13 +335,15 @@ def wall_eq(raw, heading):
     return raw * math.cos(hr) - US_AHEAD * math.sin(hr) + US_RIGHT * (math.cos(hr) - 1)
 
 
-def follow_wall(start_ref, half, target):
+def follow_wall(start_ref, half, target, first=None):
     """
     Follow the right wall from start_ref (axle position in this street piece's frame: 0 = entrance
     line; after a corner: cm past the corner middle). half: grid lines at (k + 1/2) tiles.
     Returns ("bump", pos, (nose, right_wall)) when the touch sensor fires (right_wall: a fresh reading
     while stopped finds the right wall -> left turn; no wall -> right turn),
     or ("open", pos, wall_end) when the right wall is gone (right turn or end of street).
+    first: the right-wall reading right after a turn (None at the entrance): until the robot is back near the
+    target, a wall up to AFTER_TURN_ALLOW above it still counts as the wall beside us.
     """
     e0 = encoders()
     pos = lambda: start_ref + travel_since(e0)
@@ -350,6 +354,10 @@ def follow_wall(start_ref, half, target):
     seen_wall = False               # any wall reading in this piece yet
     heading = 0.0                   # deg to the wall, + = pointing away (left); wheel encoders + wall slope
     last_enc = encoders()
+    limit = target + WALL_ABOVE     # farthest reading that still counts as the wall beside us
+    if first is not None and first <= WALL_MAX:
+        limit = max(limit, first + AFTER_TURN_ALLOW)
+        log("follow", start_ref, first, "after a turn: wall counts up to %.1f until back near the target" % limit)
     stall = StallWatch()
     while True:
         check_time()
@@ -375,7 +383,7 @@ def follow_wall(start_ref, half, target):
         if raw is None:
             log("follow", p, "", "impossible reading (too close?)")
             corr = -MAX_CORR / 2                         # too close to read: steer left, away from the wall
-        elif raw <= WALL_MAX and wall_eq(raw, heading) <= target + WALL_ABOVE:
+        elif raw <= WALL_MAX and wall_eq(raw, heading) <= limit:
             if hist and abs(raw - last_good) > GLITCH_JUMP:
                 log("follow", p, raw, "glitch, ignored")
             else:
@@ -385,6 +393,9 @@ def follow_wall(start_ref, half, target):
                 seen_wall = True
                 last_good = raw
                 eq = wall_eq(raw, heading)
+                if limit > target + WALL_ABOVE and eq <= target + WALL_ABOVE:
+                    limit = target + WALL_ABOVE          # back near the target: normal limit again
+                    log("follow", p, raw, "back near the target: normal wall limit %.1f" % limit)
                 hist.append((p, eq))
                 recent = (recent + [eq])[-3:]
         else:
@@ -463,6 +474,7 @@ def map_street():
     origin, h = (0.0, 0.0), 0                         # this piece's frame: origin, direction (0 +x, 1 +y, ...)
     dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)]
     start_ref, half = 0.0, False
+    first = None                                      # right-wall reading right after the last turn
 
     def add(tiles, turn, measured):
         segments.append({"tiles": tiles, "length_cm": round(tiles * TILE, 1), "turn": turn,
@@ -474,7 +486,7 @@ def map_street():
 
     try:
         while len(segments) < MAX_SEGMENTS:
-            kind, p, where = follow_wall(start_ref, half, target)
+            kind, p, where = follow_wall(start_ref, half, target, first)
             if kind == "bump" and not where[1]:
                 kind, where = "bump-right", where[0]          # wall ahead, nothing on the right: right corner
             elif kind == "bump":
@@ -532,6 +544,7 @@ def map_street():
             origin = world(tiles * TILE)
             h = (h + direction) % 4
             start_ref, half = along, True
+            first = d
     except Timeout:
         print("Time limit reached", flush=True)
         return segments, points, "timeout"

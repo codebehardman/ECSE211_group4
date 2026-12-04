@@ -108,7 +108,8 @@ for spins >= 30 deg); ARC_TRACK 11.3 (never measured); DRIVE_TRIM 0. `END_CHECK`
 ## Rebuilt robot (2026-12-03): `turret_map11.py`, `phase11.py`, `turn_calibrate11.py`
 The old files stay unchanged for the old body. The new files are the same code with the new body:
 - Body (from the axle middle): front tip 20 cm, back ~3 cm, widest 22 cm (at the wheels), scoop 10 cm wide,
-  track 17 cm, same wheels, ultrasonic 9.5 cm ahead on the turret. Ports assumed unchanged (A left, B paddle,
+  track 17 cm, same wheels, ultrasonic 9.5 cm ahead and 4.5 cm RIGHT of the centre line (`US_RIGHT`), on the
+  turret. Ports assumed unchanged (A left, B paddle,
   C turret, D right, S2 ultrasonic): **confirm before running**.
 - **Spins are NOT calibrated** for the new body: `SPIN_TRACK = 21.6` is a guess (the old robot's ratio of effective
   to real track, 1.27, times 17 cm). Run `turn_calibrate11.py spin 90` first and fit SPIN_TRACK. Arc track = 17 (unmeasured).

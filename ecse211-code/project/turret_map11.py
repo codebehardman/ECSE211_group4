@@ -123,7 +123,7 @@ CORNER = {+1: {"stop": 13.6, "shift": 40.0, "inside": 0.0},     # left
 # Hand-set: both spins of a turn are multiplied by this. Left turns overturned on the street (robot leaned left
 # after them), so they are cut a bit.
 TURN_SCALE = {+1: 1.05,       # left  (0.95 for the old turn shape; the 27 x 22 turn still bumped at 1.00 -> sharper)
-              -1: 1.00}       # right (1.05 came out crooked to the left)
+              -1: 0.95}       # right (1.00 and 1.05 came out pointing left -> bad maps)
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop
@@ -554,30 +554,53 @@ def look_for_wall_ahead(pos_now, wall_at):
     """
     After the right wall ended: drive straight on (no wall to follow) until the nose bumps a wall at
     wall_at (same frame), slowly over the last SLOW_BEFORE cm; give up END_SEARCH past it.
+    Steers straight by heading (wheel encoders, replaced by the heading from each grid line), so a turn
+    that came out crooked gets straightened instead of drifting into a side wall. A bump while still
+    more than BUMP_MAX_ANGLE crooked is a side wall: stop instead of mapping a corner.
     Returns the nose position at the bump, or None if there was no wall (end of street).
     """
     e0 = encoders()
     ref = [pos_now]
     lines = LineWatch()
-
-    def watch():                                       # grid lines on the way correct the position
+    heading = 0.0                                      # deg, + = pointing left
+    last_enc = encoders()
+    stall = StallWatch()
+    while True:
+        check_time()
         p = ref[0] + travel_since(e0)
+        nose = p + TOUCH_AHEAD
+        if touched():
+            stop(0.1)
+            if abs(heading) > BUMP_MAX_ANGLE:
+                raise Unexpected("bump while %.0f deg crooked (looking ahead): hit a side wall, not the wall ahead"
+                                 % heading)
+            return ref[0] + travel_since(e0) + TOUCH_AHEAD
+        if nose >= wall_at + END_SEARCH:
+            stop(0.1)
+            ahead_end[0] = ref[0] + travel_since(e0)  # axle position where it gave up (for a false "end")
+            return None
+        l, r = encoders()
+        heading += math.degrees(((r - last_enc[1]) - (l - last_enc[0])) * CM_PER_DEG / TRACK)
+        last_enc = (l, r)
         ev = lines.update(p)
         if ev is not None:
-            fix = line_fix(ev[0], half_frame[0])
+            line_pos, line_heading = ev
+            note = ""
+            fix = line_fix(line_pos, half_frame[0])
             if fix is not None:
                 ref[0] += fix
-                log("line", p + fix, "", "grid line at %.1f (looking ahead): position %+.1f cm"
-                    % (ev[0] + LIGHT_AHEAD + fix, fix))
-
-    fast = (wall_at - SLOW_BEFORE) - (pos_now + TOUCH_AHEAD)
-    if fast > 0.5 and wheels(fast, fast, DRIVE_SPEED, watch_touch=True, step=watch):
-        return ref[0] + travel_since(e0) + TOUCH_AHEAD
-    rest = (wall_at + END_SEARCH) - (ref[0] + travel_since(e0) + TOUCH_AHEAD)
-    if rest > 0.5 and wheels(rest, rest, SLOW_SPEED, watch_touch=True, step=watch):
-        return ref[0] + travel_since(e0) + TOUCH_AHEAD
-    ahead_end[0] = ref[0] + travel_since(e0)          # axle position where it gave up (for a false "end")
-    return None
+                note = "grid line at %.1f (looking ahead): position %+.1f cm" % (line_pos + LIGHT_AHEAD + fix, fix)
+            else:
+                note = "line at %.1f (looking ahead) off the grid: position kept" % (line_pos + LIGHT_AHEAD)
+            if line_heading is not None and abs(line_heading) <= LINE_MAX_DEG:
+                note += ", heading %.1f -> %.1f" % (heading, line_heading)
+                heading = line_heading
+            log("line", ref[0] + travel_since(e0), "", note)
+        speed = SLOW_SPEED if nose > wall_at - SLOW_BEFORE else DRIVE_SPEED
+        corr = max(-MAX_CORR, min(MAX_CORR, KH * heading))   # + = turn right
+        set_speeds(speed + corr, speed - corr)
+        stall.update(speed)
+        time.sleep(0.01)
 
 
 # ---------- mapping ----------

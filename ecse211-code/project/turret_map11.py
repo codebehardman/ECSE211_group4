@@ -21,7 +21,9 @@ Mapping (map_street): right-wall following.
     two apart: the sensor then sees the end of the wall that just ended, in both cases.)
   - Corner turn: spin 90 - shift, drive forward, spin shift (a plain 90 deg spin doesn't fit in the
     street with this body); separate settings for left and right turns (the sensor sticks out on the right).
-  - Distances from the wheel encoders, snapped to the 30.48 cm grid.
+  - Distances from the wheel encoders, reset at every grid line the two light sensors cross (so street
+    lengths come from the lines), snapped to the 30.48 cm grid. The left/right timing of each line also
+    corrects the heading.
   - Stall stop on all driving; stops if the touch sensor fires where no street wall can be.
 """
 
@@ -35,8 +37,10 @@ LEFT_MOTOR_PORT = "B"
 RIGHT_MOTOR_PORT = "D"
 US_SENSOR_PORT = 3
 TOUCH_SENSOR_PORT = 4
+LIGHT_LEFT_PORT = 1           # EV3 colour sensor, reflected red
+LIGHT_RIGHT_PORT = 2          # NXT colour sensor, red LED (raw)
 MOTOR_DIRECTION = -1          # drive motors mounted flipped on the old robots: CHECK on B/D (turn_calibrate11.py wheel)
-WHEEL_RADIUS = 2.10           # cm (43.2 mm wheels; 2.10 matched driven distance on the old robot)
+WHEEL_RADIUS = 2.065          # cm (43.2 mm wheels): grid lines 30.48 cm apart read 31.0 cm with 2.10 (line test)
 TRACK = 17.0                  # cm, wheel centre to wheel centre
 # Spins in place: turn_calibrate11.py spin 90 with 21.6 turned ~120 deg right (and came back slightly short
 # turning left) -> 2 x 16.99 cm / 2.09 rad = 16.2. With 16.3: ~88 deg right, back to the start turning
@@ -88,6 +92,18 @@ OPEN_CONFIRM_CLOSE = 6.0      # cm, same when the robot was already too close (a
 TOO_CLOSE = 2.5               # cm closer than the target = "too close" for the rule above
 WALL_END_LAG = 1.5            # cm, the beam still sees the wall this far past its end
 
+# ---- grid lines (light sensors pointing down) ----
+LEFT_THRESHOLD = 17           # EV3 reflected red: floor ~21, line ~11-12 (line test, moving)
+RIGHT_THRESHOLD = 445         # NXT red LED raw: floor ~488, line ~401-409
+LIGHT_AHEAD = 7.0             # cm, light sensors ahead of the axle
+LIGHT_SEP = 18.5              # cm, left to right sensor (21 cm end to end; not measured exactly)
+LIGHT_OFFSET = 0.45           # cm, the left sensor sees a line this much later than the right when the robot is
+                              # square (line test, first line; mounting difference)
+LINE_MIN_WIDTH = 0.3          # cm, darker stretch shorter than this = noise
+LINE_PAIR_MAX = 8.0           # cm of driving within which the left and right sightings are the same line
+LINE_MAX_FIX = 8.0            # cm, a line further than this from where the position says is not trusted
+LINE_MAX_DEG = 15.0           # deg, a bigger heading from a line is not trusted
+
 # ---- corners ----
 # Turn: from "stop" cm before the corner-square middle, spin 90 - shift, drive forward so the axle ends "inside" cm
 # toward the inside of the new street, spin shift. Checked against the walls with this body (front 14 cm wide)
@@ -116,6 +132,7 @@ MAX_SEGMENTS = 10
 CM_PER_DEG = math.pi / 180 * WHEEL_RADIUS
 
 left_motor = right_motor = us = touch = None
+light_left = light_right = None
 log_file = None
 t_start = time.time()
 
@@ -190,11 +207,11 @@ class StallWatch:
             self.reset()
 
 
-def wheels(l_cm, r_cm, dps, watch_touch=False):
+def wheels(l_cm, r_cm, dps, watch_touch=False, step=None):
     """
     Move the wheels l_cm / r_cm (signed), faster wheel at dps, both in proportion; slow down over the
     last WHEEL_RAMP wheel deg. Stall stop. watch_touch: stop early if the touch sensor is pressed.
-    Returns True if it stopped because of the touch sensor.
+    step: called every loop (e.g. to watch for grid lines). Returns True if it stopped because of the touch sensor.
     """
     big = max(abs(l_cm), abs(r_cm))
     if big < 0.05:
@@ -210,6 +227,8 @@ def wheels(l_cm, r_cm, dps, watch_touch=False):
         if watch_touch and touched():
             stop(0.1)
             return True
+        if step is not None:
+            step()
         l, r = encoders()
         done = (abs(l - e0[0]) * abs(kl) + abs(r - e0[1]) * abs(kr)) / (kl * kl + kr * kr)
         rem = total - done
@@ -256,6 +275,67 @@ def us_median(n=5):
             break
         time.sleep(0.03)
     return sorted(vals)[len(vals) // 2] if vals else None
+
+
+def light_values():
+    """(left, right) raw readings, None if a sensor is missing or gave nothing."""
+    out = []
+    for sensor in (light_left, light_right):
+        v = None
+        if sensor is not None:
+            try:
+                v = sensor.get_value()
+            except Exception:
+                v = None
+        out.append(v if isinstance(v, (int, float)) else None)
+    return out
+
+
+class LineWatch:
+    """
+    Feeds on the axle position; reports a grid line once both sensors (or one, if the other missed it)
+    have crossed it: (axle position when the sensors were on the line, heading in deg or None).
+    Heading + = pointing left: the left sensor then reaches the line later.
+    """
+    def __init__(self):
+        self.dark = {"L": None, "R": None}
+        self.seen = {"L": None, "R": None}
+
+    def update(self, pos):
+        lv, rv = light_values()
+        for side, v, thr in (("L", lv, LEFT_THRESHOLD), ("R", rv, RIGHT_THRESHOLD)):
+            if v is None:
+                continue
+            d = self.dark[side]
+            if v < thr:
+                if d is None:
+                    self.dark[side] = [pos, pos]
+                else:
+                    d[1] = pos
+            elif d is not None:
+                if d[1] - d[0] >= LINE_MIN_WIDTH:
+                    self.seen[side] = (d[0] + d[1]) / 2
+                self.dark[side] = None
+        L, R = self.seen["L"], self.seen["R"]
+        if L is not None and R is not None:
+            self.seen = {"L": None, "R": None}
+            if abs(L - R) <= LINE_PAIR_MAX:
+                off = (L - R) - LIGHT_OFFSET
+                return ((L + R) / 2, math.degrees(math.atan2(off, LIGHT_SEP)))
+            return (max(L, R), None)                   # too far apart: keep the later one only
+        for side in ("L", "R"):
+            v = self.seen[side]
+            if v is not None and pos - v > LINE_PAIR_MAX and self.dark["R" if side == "L" else "L"] is None:
+                self.seen[side] = None
+                return (v, None)                       # the other sensor missed it
+        return None
+
+
+def line_fix(line_pos, half):
+    """Axle position when the sensors were on a line -> correction to add (cm), or None if not believable."""
+    at = line_pos + LIGHT_AHEAD
+    fix = nearest_grid(at, half) - at
+    return fix if abs(fix) <= LINE_MAX_FIX else None
 
 
 def touched():
@@ -344,7 +424,9 @@ def follow_wall(start_ref, half, target, first=None):
     target, a wall up to AFTER_TURN_ALLOW above it still counts as the wall beside us.
     """
     e0 = encoders()
-    pos = lambda: start_ref + travel_since(e0)
+    ref = [start_ref]
+    pos = lambda: ref[0] + travel_since(e0)
+    lines = LineWatch()
     hist = []                       # (pos, reading) good wall readings, for the angle to the wall
     recent = []                     # last good readings, for a running median
     last_good = target
@@ -364,6 +446,23 @@ def follow_wall(start_ref, half, target, first=None):
         l, r = encoders()
         heading += math.degrees(((r - last_enc[1]) - (l - last_enc[0])) * CM_PER_DEG / TRACK)
         last_enc = (l, r)
+        ev = lines.update(p)
+        if ev is not None:
+            line_pos, line_heading = ev
+            fix = line_fix(line_pos, half)
+            if fix is None:
+                log("line", p, "", "line at %.1f is %.1f+ cm off the grid: ignored" % (line_pos + LIGHT_AHEAD, LINE_MAX_FIX))
+            else:
+                ref[0] += fix
+                hist = [(q + fix, d) for q, d in hist]
+                if open_since is not None:
+                    open_since += fix
+                p = pos()
+                note = "grid line at %.1f: position %+.1f cm" % (line_pos + LIGHT_AHEAD + fix, fix)
+                if line_heading is not None and abs(line_heading) <= LINE_MAX_DEG:
+                    note += ", heading %.1f -> %.1f" % (heading, line_heading)
+                    heading = line_heading
+                log("line", p, "", note)
         if touched():
             stop(0.1)
             p = pos()
@@ -432,19 +531,35 @@ def follow_wall(start_ref, half, target, first=None):
         time.sleep(0.02)
 
 
+half_frame = [False]                                   # grid of the street piece being mapped (for look_for_wall_ahead)
+
+
 def look_for_wall_ahead(pos_now, wall_at):
     """
     After the right wall ended: drive straight on (no wall to follow) until the nose bumps a wall at
     wall_at (same frame), slowly over the last SLOW_BEFORE cm; give up END_SEARCH past it.
     Returns the nose position at the bump, or None if there was no wall (end of street).
     """
-    fast = (wall_at - SLOW_BEFORE) - (pos_now + BODY_FRONT)
     e0 = encoders()
-    if fast > 0.5 and wheels(fast, fast, DRIVE_SPEED, watch_touch=True):
-        return pos_now + travel_since(e0) + BODY_FRONT
-    rest = (wall_at + END_SEARCH) - (pos_now + travel_since(e0) + BODY_FRONT)
-    if rest > 0.5 and wheels(rest, rest, SLOW_SPEED, watch_touch=True):
-        return pos_now + travel_since(e0) + BODY_FRONT
+    ref = [pos_now]
+    lines = LineWatch()
+
+    def watch():                                       # grid lines on the way correct the position
+        p = ref[0] + travel_since(e0)
+        ev = lines.update(p)
+        if ev is not None:
+            fix = line_fix(ev[0], half_frame[0])
+            if fix is not None:
+                ref[0] += fix
+                log("line", p + fix, "", "grid line at %.1f (looking ahead): position %+.1f cm"
+                    % (ev[0] + LIGHT_AHEAD + fix, fix))
+
+    fast = (wall_at - SLOW_BEFORE) - (pos_now + BODY_FRONT)
+    if fast > 0.5 and wheels(fast, fast, DRIVE_SPEED, watch_touch=True, step=watch):
+        return ref[0] + travel_since(e0) + BODY_FRONT
+    rest = (wall_at + END_SEARCH) - (ref[0] + travel_since(e0) + BODY_FRONT)
+    if rest > 0.5 and wheels(rest, rest, SLOW_SPEED, watch_touch=True, step=watch):
+        return ref[0] + travel_since(e0) + BODY_FRONT
     return None
 
 
@@ -484,6 +599,7 @@ def map_street():
 
     try:
         while len(segments) < MAX_SEGMENTS:
+            half_frame[0] = half
             kind, p, where = follow_wall(start_ref, half, target, first)
             if kind == "bump" and not where[1]:
                 kind, where = "bump-right", where[0]          # wall ahead, nothing on the right: right corner

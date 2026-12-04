@@ -129,7 +129,10 @@ SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a g
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop
 END_SEARCH = 7.0              # cm past where the wall ahead would be before calling it the end of the street
-SIDESTEP_MIN = 2.0            # cm: after a turn, a right wall this much closer than expected -> sidestep away first
+SIDE_TOUCH_MAX = 3            # touches per street piece that can't be the wall ahead, before stopping the run
+SIDE_BACK = 3.0               # cm to back off after such a touch
+SIDE_TURN = 8.0               # deg to turn right (away from the left wall) after it
+SIDESTEP_MIN = 3.0            # cm: after a turn, a right wall this much closer than expected -> sidestep away first
 SIDESTEP_DEG = 15.0           # deg: sidestep = spin left this, forward, spin right this (30 swung the front-left
                               # corner into the left wall: 25 sin a + 11 cos a must stay well under 15.24 + offset)
 SIDESTEP_MAX = 18.0           # cm, longest forward move in a sidestep
@@ -538,6 +541,7 @@ def follow_wall(start_ref, half, target, first=None, stop_at=None):
         limit = max(limit, first + AFTER_TURN_ALLOW)
         log("follow", start_ref, first, "after a turn: wall counts up to %.1f until back near the target" % limit)
     stall = StallWatch()
+    side_touches = 0
     while True:
         check_time()
         p = pos()
@@ -573,10 +577,26 @@ def follow_wall(start_ref, half, target, first=None, stop_at=None):
             p = pos()
             nose = p + TOUCH_AHEAD
             g = nearest_grid(nose, half)
+            why = None
             if abs(nose - g) > TOUCH_TOL:
-                raise Unexpected("bump at %.1f cm, %.1f cm from any grid line: not a street wall" % (nose, abs(nose - g)))
-            if abs(heading) > BUMP_MAX_ANGLE:
-                raise Unexpected("bump while %.0f deg crooked: hit a side wall, not the wall ahead" % heading)
+                why = "bump at %.1f cm, %.1f cm from any grid line: not a street wall" % (nose, abs(nose - g))
+            elif abs(heading) > BUMP_MAX_ANGLE:
+                why = "bump while %.0f deg crooked: hit a side wall, not the wall ahead" % heading
+            if why is not None:
+                if side_touches >= SIDE_TOUCH_MAX:
+                    raise Unexpected(why)
+                # the touch sensor sits on the front-left: a touch that can't be the wall ahead is the left wall.
+                # Back off, turn a little right (away from it), carry on following.
+                side_touches += 1
+                log("side-touch", p, "", why + ": backing off %.0f, turning %.0f right" % (SIDE_BACK, SIDE_TURN))
+                print(f"  touch that isn't the wall ahead ({why.split(':')[0]}): backing off, turning away, "
+                      f"carrying on", flush=True)
+                wheels(-SIDE_BACK, -SIDE_BACK, BACK_SPEED)
+                spin(-SIDE_TURN)
+                heading -= SIDE_TURN
+                last_enc = encoders()
+                stall.reset()
+                continue
             d = us_median(5)
             right_wall = d is None or d <= WALL_MAX       # None = too close to read = wall
             log("bump", p, d, "nose %.1f, right wall: %s" % (nose, right_wall))
@@ -879,7 +899,8 @@ def map_street(expected=None):
                 log("after-turn", 0, "", "too close to read: the wall following steers away")
             if d is None or (d <= WALL_MAX and d < expect - SIDESTEP_MIN):
                 # too close to the right wall (wheels and motors stick out on that side): sidestep left first
-                gap = expect - (d if d is not None else US_MIN)
+                gap = expect - (d if d is not None else US_MIN) - 1.0   # a reading right after a turn is often
+                                                                        # low from the angle too: don't overshoot
                 fwd = min(gap / math.sin(math.radians(SIDESTEP_DEG)), SIDESTEP_MAX)
                 print(f"  right wall too close after the turn ({d} cm, want ~{expect:.1f}): sidestepping "
                       f"{fwd * math.sin(math.radians(SIDESTEP_DEG)):.1f} cm left", flush=True)

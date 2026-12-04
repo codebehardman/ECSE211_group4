@@ -49,10 +49,10 @@ SPIN_TRACK = 16.7             # cm, effective track for spins (measured, see abo
 SPIN_SLIP = 0.0               # cm of wheel travel lost per spin (TO CALIBRATE)
 SLIP_MIN_DEG = 30.0           # only spins at least this big get the slip allowance
 
-BODY_FRONT = 20.0             # cm, axle to the front tip (the touch sensor)
-BODY_BACK = 3.0               # cm, axle to the back
+BODY_FRONT = 25.0             # cm, axle to the front (robot treated as a 27 x 22 cm rectangle, axle 2 cm from the back)
+BODY_BACK = 2.0               # cm, axle to the back
 BODY_HALF = 11.0              # cm, half the widest part (22 cm at the back wheels)
-NOSE_HALF = 7.0               # cm, half the width of the front (NOT MEASURED: touch sensor is 6.5 cm off centre)
+NOSE_HALF = 11.0              # cm, half the width at the front (full 22 cm rectangle)
 US_AHEAD = 12.75              # cm, ultrasonic (middle) ahead of the axle; its housing spans SENSOR_X
 US_RIGHT = 7.0                # cm, ultrasonic face right of the centre line (points straight right; moved in from
                               # 11.3 on 2026-12-04): centred in a street it reads 15.24 - 7 = ~8.2 cm
@@ -97,10 +97,10 @@ LEFT_THRESHOLD = 17           # EV3 reflected red: floor ~21, line ~11-12 (line 
 RIGHT_THRESHOLD = 445         # NXT red LED raw: floor ~488, line ~401-409
 LIGHT_AHEAD = 7.0             # cm, light sensors ahead of the axle
 LIGHT_SEP = 18.5              # cm, left to right sensor (21 cm end to end; not measured exactly)
-LIGHT_OFFSET = 0.8            # cm, the left sensor sees a line this much later than the right when the robot is
+LIGHT_OFFSET = 1.0            # cm, the left sensor sees a line this much later than the right when the robot is
                               # square (mounting difference). +0.45 on the first line with the robot placed square;
                               # ~+0.6 implied in the street (robot parallel to the wall); with -0.1 the steer-by-lines
-                              # test held the robot visibly pointing right (~2 deg); with 0.5 still slightly right.
+                              # test held the robot visibly pointing right (~2 deg); with 0.5 and 0.8 still slightly right.
                               # Each 0.3 cm = ~1 deg (higher = straighter to the left).
 LINE_MIN_WIDTH = 0.3          # cm, darker stretch shorter than this = noise
 LINE_PAIR_MAX = 8.0           # cm of driving within which the left and right sightings are the same line
@@ -112,8 +112,11 @@ LINE_MAX_DEG = 15.0           # deg, a bigger heading from a line is not trusted
 # toward the inside of the new street, spin shift. Checked against the walls with this body (front 14 cm wide)
 # plus the ultrasonic housing (x 10-15.5 cm) and the light sensors (7 cm ahead, +-10.5 cm). Set when the ultrasonic
 # stuck out 11.3 cm (left turns had to end 2 cm inside); with it at 7 cm both turns have ~1.55 cm. Kept as tuned.
-CORNER = {+1: {"stop": 7.5, "shift": 20.0, "inside": 2.0},      # left
-          -1: {"stop": 7.5, "shift": 21.0, "inside": 0.0}}      # right
+# 27 x 22 rectangle: the front corners reach hypot(25, 11) = 27.3 cm from the axle -> stop 27.3 - 15.24 + 1.5 = 13.6 cm
+# before the corner middle so they clear the wall ahead in the first spin. Shift 40 keeps the end 16 cm past the corner
+# middle (nose 41 cm), short of the wall ahead of a corner one square later (45.7). Not geometry-checked: tune on the robot.
+CORNER = {+1: {"stop": 13.6, "shift": 40.0, "inside": 0.0},     # left
+          -1: {"stop": 13.6, "shift": 40.0, "inside": 0.0}}     # right
 # Hand-set: both spins of a turn are multiplied by this. Left turns overturned on the street (robot leaned left
 # after them), so they are cut a bit.
 TURN_SCALE = {+1: 0.95,       # left: 70 + 20 deg -> 66.5 + 19 deg

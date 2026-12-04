@@ -178,6 +178,112 @@ def spin_ok(x, y, boxes):
     return True
 
 
+# ---------- corner turns on open floor: checked against boxes and the board edge ----------
+
+EDGE_CLEAR = 1.0              # cm every corner of the body keeps from boxes / the board edge in a checked turn
+EDGE_FALLBACK = (0.0, -2.0, -4.0)   # cm: if no stepped turn keeps EDGE_CLEAR, the tightest still accepted, in order
+                              # (still far better than the quick turn, ~10 cm over the edge at a 1-tile corner)
+STEP_TURN = (10.0, 5.0)       # deg per spin step of a stepped turn: tried in this order
+STEP_MOVE_MAX = 25.0          # cm, longest move between two spin steps (tried in 1 cm steps)
+
+
+def body_points(x, y, a):
+    """Corners and side midpoints of the 27 x 22 body (axle at x, y; a = heading in radians)."""
+    c, s_ = math.cos(a), math.sin(a)
+    mid = (F_ - B_) / 2
+    return [(x + bx * c - by * s_, y + bx * s_ + by * c)
+            for bx, by in ((-B_, -W_), (-B_, W_), (F_, -W_), (F_, W_), (mid, -W_), (mid, W_), (F_, 0.0), (-B_, 0.0))]
+
+
+def clearance(x, y, a, boxes):
+    """Smallest gap (cm, negative = overlap) from the body to the board edge (left: PLAN_X_MIN) and the boxes."""
+    best = 99.0
+    rects = [tile_rect(b) for b in boxes]
+    for px, py in body_points(x, y, a):
+        best = min(best, px - PLAN_X_MIN, MAP_X[1] * T - px, py - MAP_Y[0] * T, MAP_Y[1] * T - py)
+        for x0, y0, x1, y1 in rects:
+            dx, dy = max(x0 - px, 0.0, px - x1), max(y0 - py, 0.0, py - y1)
+            if dx == 0 and dy == 0:
+                best = min(best, -min(px - x0, x1 - px, py - y0, y1 - py))
+            else:
+                best = min(best, math.hypot(dx, dy))
+    c, s_ = math.cos(a), math.sin(a)
+    for x0, y0, x1, y1 in rects:                      # box corners poking into the body
+        for cx, cy in ((x0, y0), (x0, y1), (x1, y0), (x1, y1)):
+            u, v = (cx - x) * c + (cy - y) * s_, -(cx - x) * s_ + (cy - y) * c
+            if -B_ < u < F_ and -W_ < v < W_:
+                best = min(best, -min(u + B_, F_ - u, W_ - abs(v)))
+    return best
+
+
+def near_boxes(x, y, boxes, r=80.0):
+    """Boxes within r cm of x, y (the only ones a turn there can reach)."""
+    out = []
+    for b in boxes:
+        x0, y0, x1, y1 = tile_rect(b)
+        if math.hypot(max(x0 - x, 0.0, x - x1), max(y0 - y, 0.0, y - y1)) < r:
+            out.append(b)
+    return out
+
+
+def sweep_spin(x, y, a, da, boxes):
+    return min(clearance(x, y, a + da * k / 4, boxes) for k in range(5))
+
+
+def sweep_move(x, y, a, d, boxes):
+    n = max(1, int(abs(d) / 3))
+    return min(clearance(x + d * k / n * math.cos(a), y + d * k / n * math.sin(a), a, boxes) for k in range(n + 1))
+
+
+def corner_clearance(x, y, a, t, boxes):
+    """Gap left by the street-style corner turn (stop before the middle, spin, forward, spin) from x, y, a."""
+    c = tm.CORNER[t]
+    boxes = near_boxes(x, y, boxes)
+    sh, k = math.radians(c["shift"]), tm.TURN_SCALE[t]
+    a1 = a + t * (math.pi / 2 - sh) * k
+    d = tm.shift_dist(t)
+    x2, y2 = x + d * math.cos(a1), y + d * math.sin(a1)
+    return min(sweep_spin(x, y, a, a1 - a, boxes), sweep_move(x, y, a1, d, boxes),
+               sweep_spin(x2, y2, a1, t * sh * k, boxes))
+
+
+BEAM = 40                     # positions kept after each spin step in the stepped-turn search
+STEP_MOVES = [float(m) for m in range(-24, 25, 2)]   # cm tried along the heading before each spin step
+
+
+def stepped_turn_plan(x, y, a, t, boxes, step):
+    """Spin t * 90 deg in steps of `step` deg, moving along the heading (up to 24 cm either way) before each
+    step: a search over those moves that keeps every corner EDGE_CLEAR from boxes and the board edge, the
+    most room first, then the least driving. Returns ([("move", cm) / ("spin", deg)], x, y, worst gap) or
+    None."""
+    da = math.radians(step) * t
+    boxes = near_boxes(x, y, boxes)
+    beam = [(99.0, 0.0, x, y, [])]                    # (worst gap, cm driven, x, y, actions)
+    for k in range(int(round(90 / step))):
+        ang = a + da * k
+        found = {}
+        for worst, drove, px, py, acts in beam:
+            for m in STEP_MOVES:
+                nx, ny = px + m * math.cos(ang), py + m * math.sin(ang)
+                cell = (round(nx / 2), round(ny / 2))
+                g = sweep_move(px, py, ang, m, boxes) if m else 99.0
+                if g < EDGE_CLEAR:
+                    continue
+                g = min(g, sweep_spin(nx, ny, ang, da, boxes))
+                if g < EDGE_CLEAR:
+                    continue
+                w = min(worst, g)
+                key = (min(w, 4.0), -(drove + abs(m)))  # 4+ cm of room counts the same: then the least driving
+                if cell not in found or key > found[cell][0]:
+                    na = acts + ([("move", m)] if m else []) + [("spin", step * t)]
+                    found[cell] = (key, (w, drove + abs(m), nx, ny, na))
+        if not found:
+            return None
+        beam = [v for _, v in sorted(found.values(), key=lambda e: e[0], reverse=True)[:BEAM]]
+    w, _, x, y, acts = beam[0]
+    return acts, x, y, w
+
+
 def tile_free(t, boxes):
     return in_map_tile(t) and t not in boxes
 
@@ -255,6 +361,53 @@ def plan(start, goals, boxes):
     return None
 
 
+def stepped_corner(pose, t, boxes):
+    """Corner action done as a stepped turn (checked against the boxes and the board edge): turn t * 90 deg
+    near the corner, then drive along the new heading to the same end point as the quick corner turn.
+    Updates pose. Raises Unexpected if no safe stepped turn is found."""
+    dx, dy = DIRS[pose[2]]
+    h2 = (pose[2] + t) % 4
+    ex, ey = DIRS[h2]
+    gx, gy = pose[0] + dx * H + ex * H, pose[1] + dy * H + ey * H    # where the corner action ends
+    ang = math.atan2(dy, dx)
+    global EDGE_CLEAR
+    res, keep = None, EDGE_CLEAR
+    try:
+        for EDGE_CLEAR in (keep,) + EDGE_FALLBACK:
+            for step in STEP_TURN:
+                res = stepped_turn_plan(pose[0], pose[1], ang, t, boxes, step)
+                if res is not None:
+                    break
+            if res is not None:
+                break
+    finally:
+        EDGE_CLEAR = keep
+    if res is None:
+        raise tm.Unexpected("no safe way to turn %s at %s (edge / boxes too close)" % (
+            "left" if t > 0 else "right", pt(pose)))
+    acts, x, y, worst = res
+    print(f"  stepped turn {'left' if t > 0 else 'right'} at {pt(pose)} ({step:.0f} deg steps, "
+          f"{worst:.1f} cm kept)", flush=True)
+    tm.log("stepped-turn", 0, "", "%d moves, %.0f deg steps, worst gap %.1f" % (len(acts), step, worst))
+    for kind, v in acts:
+        if kind == "spin":
+            if tm.spin(v):
+                raise tm.Unexpected("touch during a stepped turn")
+        elif v > 0:
+            if tm.wheels(v, v, tm.SLOW_SPEED):
+                raise tm.Unexpected("touch during a stepped turn")
+        else:
+            tm.wheels(v, v, tm.BACK_SPEED)
+    along = (gx - x) * ex + (gy - y) * ey             # rest of the way along the new heading
+    side = -(gx - x) * ey + (gy - y) * ex
+    tm.log("stepped-turn", along, "", "%.1f cm along to the end point, %.1f cm off its line" % (along, side))
+    if along > 0.3:
+        tm.drive_straight(along, False)
+    elif along < -0.3:
+        tm.wheels(along, along, tm.BACK_SPEED)
+    pose[0], pose[1], pose[2] = gx, gy, h2
+
+
 def describe(acts):
     s = []
     for a in acts:
@@ -306,6 +459,12 @@ def drive_home(pose, boxes, goal=None, name="the origin"):
                     pose[2] = (pose[2] + a[1]) % 4
                 else:
                     t = a[1]
+                    ang = math.atan2(dy, dx)
+                    sx, sy = pose[0] + dx * (H - tm.CORNER[t]["stop"]), pose[1] + dy * (H - tm.CORNER[t]["stop"])
+                    if corner_clearance(sx, sy, ang, t, boxes) < EDGE_CLEAR:
+                        stepped_corner(pose, t, boxes)          # the quick turn would swing over an edge / box
+                        tm.log("home", 0, "", "%s -> %s facing %s" % (describe([a]), pt(pose), DIR_NAME[pose[2]]))
+                        continue
                     tm.drive_straight(H - tm.CORNER[t]["stop"], False) if H > tm.CORNER[t]["stop"] else None
                     lost = tm.corner_turn(t, stepped=False, fast=True)
                     pose[0] += dx * H

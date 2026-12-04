@@ -38,6 +38,7 @@ DUMP_TIMES = 3
 TIME_LIMIT_FULL = 420         # s, whole run from the origin
 T = tm.TILE
 DIRS = p11.DIRS
+STRAIGHT_NEAR = 10.0          # cm: a touch this close to a planned turn start = at the corner, turn there
 
 # Parking at the drop-off: turn from facing -x to facing +y in the one-tile corridor along the bottom edge
 # (boxes above, board edge below) in small right spins, backing up between them so the front-right corner
@@ -63,8 +64,28 @@ def drive_piece(ref, half, target, stop_at, first):
                             % (where[0] if isinstance(where, tuple) else where, stop_at + tm.TOUCH_AHEAD))
     rest = stop_at - p
     tm.log("straight", p, "", "wall gone, straight %.1f cm to %.1f (steering by the grid lines)" % (rest, stop_at))
-    if rest > 0.5:
-        tm.drive_straight(rest, half, tm.SLOW_SPEED)   # steers straight, lines fix it; a touch stops the run
+    for attempt in range(tm.SIDE_TOUCH_MAX + 1):
+        if rest <= 0.5:
+            break
+        try:
+            tm.drive_straight(rest, half, tm.SLOW_SPEED)   # steers straight, grid lines fix it
+            break
+        except tm.Unexpected as e:
+            went = tm.last_drive[0]
+            left = rest - went
+            if left < STRAIGHT_NEAR:                    # at the corner anyway: off the wall, call it the turn start
+                tm.wheels(-tm.TOUCH_BACKOFF, -tm.TOUCH_BACKOFF, tm.BACK_SPEED)
+                tm.log("straight", stop_at - left, "", "touch %.1f cm before the turn start: taken as reached" % left)
+                print(f"  touch {left:.1f} cm before the turn start: backing off, turning here", flush=True)
+                return stop_at
+            if attempt == tm.SIDE_TOUCH_MAX:
+                raise
+            tm.log("side-touch", stop_at - left, "", "%s: backing off %.0f, turning %.0f right"
+                   % (e, tm.SIDE_BACK, tm.SIDE_TURN))
+            print(f"  touch on the straight ({left:.1f} cm to go): backing off, turning away, carrying on", flush=True)
+            tm.wheels(-tm.SIDE_BACK, -tm.SIDE_BACK, tm.BACK_SPEED)
+            tm.spin(-tm.SIDE_TURN)
+            rest = left + tm.SIDE_BACK
     return stop_at
 
 

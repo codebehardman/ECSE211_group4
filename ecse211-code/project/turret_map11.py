@@ -123,7 +123,7 @@ CORNER = {+1: {"stop": 13.6, "shift": 40.0, "inside": 0.0},     # left
 # Hand-set: both spins of a turn are multiplied by this. Left turns overturned on the street (robot leaned left
 # after them), so they are cut a bit.
 TURN_SCALE = {+1: 1.05,       # left  (0.95 for the old turn shape; the 27 x 22 turn still bumped at 1.00 -> sharper)
-              -1: 1.05}       # right
+              -1: 1.00}       # right (1.05 came out crooked to the left)
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop
@@ -540,7 +540,9 @@ def follow_wall(start_ref, half, target, first=None):
         time.sleep(0.02)
 
 
-half_frame = [False]                                   # grid of the street piece being mapped (for look_for_wall_ahead)
+half_frame = [False]
+ahead_end = [0.0]
+MAX_FALSE_ENDS = 3            # "wall ended" readings that turned out wrong (wall still there) before giving up                                   # grid of the street piece being mapped (for look_for_wall_ahead)
 
 
 def look_for_wall_ahead(pos_now, wall_at):
@@ -569,6 +571,7 @@ def look_for_wall_ahead(pos_now, wall_at):
     rest = (wall_at + END_SEARCH) - (ref[0] + travel_since(e0) + TOUCH_AHEAD)
     if rest > 0.5 and wheels(rest, rest, SLOW_SPEED, watch_touch=True, step=watch):
         return ref[0] + travel_since(e0) + TOUCH_AHEAD
+    ahead_end[0] = ref[0] + travel_since(e0)          # axle position where it gave up (for a false "end")
     return None
 
 
@@ -597,6 +600,7 @@ def map_street():
     dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)]
     start_ref, half = 0.0, False
     first = None                                      # right-wall reading right after the last turn
+    false_ends = 0
 
     def add(tiles, turn, measured):
         segments.append({"tiles": tiles, "length_cm": round(tiles * TILE, 1), "turn": turn,
@@ -636,6 +640,14 @@ def map_street():
                           f"looking for a wall ahead", flush=True)
                     nose = look_for_wall_ahead(p, g + TILE)
                 if nose is None:
+                    d = us_median(5)                          # a real exit has nothing on the right either
+                    if (d is None or d <= WALL_MAX) and false_ends < MAX_FALSE_ENDS:
+                        false_ends += 1
+                        log("false-end", ahead_end[0], d, "no wall ahead but a wall on the right: keep mapping")
+                        print(f"No wall ahead but the right wall is there ({d} cm): not the end, keep mapping",
+                              flush=True)
+                        start_ref, first = ahead_end[0], d
+                        continue
                     tiles = snap(g, half)
                     add(tiles, "end", g)
                     points.append(world(tiles * TILE))

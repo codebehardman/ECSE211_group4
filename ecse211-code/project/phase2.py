@@ -44,8 +44,8 @@ DIRS = p11.DIRS
 # stays under the boxes. Around 50 deg one wheel is ~2-3 cm past the board edge (someone catches it).
 PARK_STEP = 5.0               # deg per spin step
 PARK_MARGIN = 1.0             # cm kept below the boxes (the y = 0 line) by the front corners
-PARK_BACK_GAP = 1.0           # cm from the back of the robot to the d1-d2 line at the end
-PARK_MEASURE_BACK = 20.0      # cm to back up to get the ultrasonic under a box when it sees none at the turn start
+PARK_BACK_GAP = 0.0           # cm planned from the back of the robot to the d1-d2 line: with 1.0 it stopped ~2 cm
+                              # short of the edge, so 0 plans 1 cm more backing (~1 cm gap on the board)
 
 
 def on_sigterm(signum, frame):
@@ -145,15 +145,8 @@ def move_along(d):
 def park(x_now, drop_x):
     """From facing -x in the bottom-row corridor at x_now: turn to facing +y with the back PARK_BACK_GAP above
     the board edge, centred on drop_x. Returns what unpark needs to drive the same way out."""
-    d = tm.us_median(7)                               # sensor points right = +y, at the box above
-    if d is None or not 2 <= d <= 15:                 # sensor not under a box here: back up until it is
-        tm.wheels(-PARK_MEASURE_BACK, -PARK_MEASURE_BACK, tm.BACK_SPEED)
-        x_now += PARK_MEASURE_BACK
-        d2 = tm.us_median(7)
-        tm.log("park", 0, d2, "first reading %s (no box above): backed %.0f cm and measured again"
-               % (d, PARK_MEASURE_BACK))
-        d = d2
-    a0 = -(d + tm.US_RIGHT) if d is not None and 2 <= d <= 15 else -T / 2
+    d = tm.us_median(7)                               # logged only: a shifted box would mislead the parking
+    a0 = -T / 2                                       # corridor centre (set by the corner turn into the row)
     moves, a90, shift = park_plan(a0)
     start_x = drop_x - shift
     go = x_now - start_x                              # facing -x: forward = towards smaller x

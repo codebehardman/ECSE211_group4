@@ -19,8 +19,8 @@ Mapping (map_street): right-wall following.
     slowly near where that wall would be: bump = right corner (exact position, back up, turn right);
     no bump by END_SEARCH past it = end of street, stop. (Looking right after a right turn can't tell the
     two apart: the sensor then sees the end of the wall that just ended, in both cases.)
-  - Corner turn (both ways): spin 90 - SHIFT_DEG, drive forward, spin SHIFT_DEG (a plain 90 deg spin
-    doesn't fit in the street with this body).
+  - Corner turn: spin 90 - shift, drive forward, spin shift (a plain 90 deg spin doesn't fit in the
+    street with this body); separate settings for left and right turns (the sensor sticks out on the right).
   - Distances from the wheel encoders, snapped to the 30.48 cm grid.
   - Stall stop on all driving; stops if the touch sensor fires where no street wall can be.
 """
@@ -49,10 +49,13 @@ BODY_FRONT = 20.0             # cm, axle to the front tip (the touch sensor)
 BODY_BACK = 3.0               # cm, axle to the back
 BODY_HALF = 11.0              # cm, half the widest part (22 cm at the back wheels)
 NOSE_HALF = 7.0               # cm, half the width of the front (NOT MEASURED: touch sensor is 6.5 cm off centre)
-US_AHEAD = 12.0               # cm, ultrasonic ahead of the axle
-US_RIGHT = 9.0                # cm, ultrasonic right of the centre line (points straight right)
+US_AHEAD = 12.75              # cm, ultrasonic (middle) ahead of the axle; its housing spans SENSOR_X
+US_RIGHT = 11.3               # cm, ultrasonic face right of the centre line (points straight right; measured):
+                              # centred in a street it reads 15.24 - 11.3 = ~3.9 cm
+SENSOR_X = (10.0, 15.5)       # cm ahead of the axle, front-to-back extent of the sensor housing (measured)
 
 TILE = 30.48
+CENTRED = TILE / 2 - US_RIGHT   # = 3.9 cm, what the sensor reads with the robot centred
 
 DRIVE_SPEED = 150             # deg/s, wall following
 SLOW_SPEED = 70               # deg/s, nose near a grid line where a wall ahead could be (bump coming)
@@ -65,14 +68,16 @@ WHEEL_RAMP = 60.0             # wheel deg over which precise moves slow down
 US_MIN = 3.0                  # cm, readings below this are not real (the sensor's minimum range)
 WALL_MAX = 25.0               # cm, a reading above this = no wall on the right
 TARGET_RANGE = (2.5, 15.0)    # cm, believable start reading (centred: ~6)
+WALL_ABOVE = 4.5              # cm: a wall beside the robot can't read more than this above the target (the 22 cm
+                              # back would be against the left wall first): further = not the wall beside us
 GLITCH_JUMP = 6.0             # cm, a wall reading this far from the last good one is ignored as a glitch
 # Steering: the distance error asks for an angle toward / away from the wall (K_ANGLE deg per cm, at most
 # MAX_APPROACH deg), and the wheels steer to that angle. So a big error (e.g. 10 cm too far after a bad turn)
 # makes the robot ease back at <= MAX_APPROACH deg instead of diving into the wall.
 K_ANGLE = 2.0                 # deg of approach angle per cm off the target distance
 MAX_APPROACH = 8.0            # deg, steepest angle toward / away from the wall
-KH = 4.0                      # deg/s of steering per deg of heading error
-MAX_CORR = 30.0               # deg/s, most steering (each wheel +/-)
+KH = 3.0                      # deg/s of steering per deg of heading error
+MAX_CORR = 25.0               # deg/s, most steering (each wheel +/-)
 SLOPE_BLEND = 0.15            # how much each new wall-slope estimate pulls the wheel-encoder heading
 SLOPE_WINDOW = 8.0            # cm of driving used to estimate the angle to the wall
 MAX_HEADING = 20.0            # deg, bigger angles from the slope are not believed
@@ -82,15 +87,14 @@ TOO_CLOSE = 2.5               # cm closer than the target = "too close" for the 
 WALL_END_LAG = 1.5            # cm, the beam still sees the wall this far past its end
 
 # ---- corners ----
-# The front corners (20 cm ahead, NOSE_HALF to the side) reach hypot(20, NOSE_HALF) = 21.2 cm from the axle, so
-# the axle has to be at least 21.2 - 15.24 = 5.9 cm before the corner-square middle to spin. A plain 90 deg spin
-# then leaves the 22 cm-wide back wheels too far toward the inside of the new street, so: spin 90 - SHIFT_DEG,
-# drive CORNER_STOP / sin(SHIFT_DEG) (lands on the new centre line), spin SHIFT_DEG. Checked against the walls
-# with this body: stop 7.5, shift 20 -> 1.5 cm worst clearance (front 14 cm wide; ~0 if the front is 18 cm wide).
-CORNER_MARGIN = 1.5           # cm
-CORNER_STOP = math.hypot(BODY_FRONT, NOSE_HALF) - TILE / 2 + CORNER_MARGIN   # = 7.5 cm
-SHIFT_DEG = 20.0              # deg
-BUMP_BACK = CORNER_STOP - (BODY_FRONT - TILE / 2)   # = 2.7 cm: from "nose on the wall ahead" back to the turn start
+# Turn: from "stop" cm before the corner-square middle, spin 90 - shift, drive forward so the axle ends "inside" cm
+# toward the inside of the new street, spin shift. Checked against the walls with this body (front 14 cm wide)
+# plus the sensor housing (x 10-15.5 cm, 11.3 cm out on the right):
+#   LEFT  (sensor on the outside; it nears the old wall ahead at the start of the 2nd spin, so end 2 cm inside):
+#         worst clearance 1.3 cm, still clear with spins 3% off. Ending centred would leave ~0.1 cm.
+#   RIGHT (sensor on the inside): 1.5 cm, ending centred (ending inside would put the sensor under its 3 cm minimum).
+CORNER = {+1: {"stop": 7.5, "shift": 20.0, "inside": 2.0},      # left
+          -1: {"stop": 7.5, "shift": 21.0, "inside": 0.0}}      # right
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop
@@ -258,23 +262,31 @@ def touched():
 
 # ---------- corner turn ----------
 
-def shift_dist():
-    return CORNER_STOP / math.sin(math.radians(SHIFT_DEG))
+def bump_back(direction):
+    """cm to back up from "nose on the wall ahead" (axle TILE/2 - BODY_FRONT past the corner middle)
+    to the turn start."""
+    return CORNER[direction]["stop"] - (BODY_FRONT - TILE / 2)
 
 
-def corner_end():
-    """Where the turn leaves the axle, starting CORNER_STOP before the corner middle:
-    (cm past the corner middle along the new street, cm toward the inside)."""
-    return shift_dist() * math.cos(math.radians(SHIFT_DEG)), 0.0
+def shift_dist(direction):
+    c = CORNER[direction]
+    return (c["stop"] - c["inside"]) / math.sin(math.radians(c["shift"]))
+
+
+def corner_end(direction):
+    """Where the turn leaves the axle: (cm past the corner middle along the new street, cm toward the inside)."""
+    c = CORNER[direction]
+    return shift_dist(direction) * math.cos(math.radians(c["shift"])), c["inside"]
 
 
 def corner_turn(direction):
-    """From CORNER_STOP before the corner middle: spin 90 - SHIFT_DEG, forward, spin SHIFT_DEG.
+    """From CORNER[direction]["stop"] before the corner middle: spin 90 - shift, forward, spin shift.
     direction: +1 = left, -1 = right."""
-    spin(direction * (90 - SHIFT_DEG))
-    d = shift_dist()
+    sh = CORNER[direction]["shift"]
+    spin(direction * (90 - sh))
+    d = shift_dist(direction)
     wheels(d, d, SLOW_SPEED)
-    spin(direction * SHIFT_DEG)
+    spin(direction * sh)
 
 
 # ---------- grid ----------
@@ -306,6 +318,13 @@ def fit_slope(pts):
     if var < 1.0:
         return None
     return sum((p - mp) * (d - md) for p, d in pts) / var
+
+
+def wall_eq(raw, heading):
+    """The sensor is US_AHEAD in front of the axle: turning moves it toward / away from the wall even when
+    the axle doesn't. Reading as it would be if the robot were straight at this axle position."""
+    hr = math.radians(heading)
+    return raw * math.cos(hr) - US_AHEAD * math.sin(hr) + US_RIGHT * (math.cos(hr) - 1)
 
 
 def follow_wall(start_ref, half, target):
@@ -350,7 +369,7 @@ def follow_wall(start_ref, half, target):
         if raw is None:
             log("follow", p, "", "impossible reading (too close?)")
             corr = -MAX_CORR / 2                         # too close to read: steer left, away from the wall
-        elif raw <= WALL_MAX:
+        elif raw <= WALL_MAX and wall_eq(raw, heading) <= target + WALL_ABOVE:
             if hist and abs(raw - last_good) > GLITCH_JUMP:
                 log("follow", p, raw, "glitch, ignored")
             else:
@@ -359,8 +378,9 @@ def follow_wall(start_ref, half, target):
                 open_since = None
                 seen_wall = True
                 last_good = raw
-                hist.append((p, raw))
-                recent = (recent + [raw])[-3:]
+                eq = wall_eq(raw, heading)
+                hist.append((p, eq))
+                recent = (recent + [eq])[-3:]
         else:
             if open_since is None:
                 open_since = p
@@ -423,13 +443,16 @@ def map_street():
     """
     segments = []
     points = [(0.0, 0.0)]
-    target = us_median(7)
-    print(f"Start: right wall reads {target} cm", flush=True)
-    log("start", 0, target, "")
-    if target is None or not TARGET_RANGE[0] <= target <= TARGET_RANGE[1]:
-        print(f"Right wall reading {target} is not believable (expected {TARGET_RANGE[0]}-{TARGET_RANGE[1]} cm): "
-              "is the robot in the street, next to the right wall? Not mapping.", flush=True)
+    start = us_median(7)
+    print(f"Start: right wall reads {start} cm (centred: {CENTRED:.1f})", flush=True)
+    if start is None or not TARGET_RANGE[0] <= start <= TARGET_RANGE[1]:
+        log("start", 0, start, "")
+        print(f"Right wall reading {start} is not believable (expected {TARGET_RANGE[0]}-{TARGET_RANGE[1]} cm): "
+              "is the robot in the street, next to the right wall? (Under ~3 cm: too far right.) Not mapping.",
+              flush=True)
         return segments, points, "unexpected"
+    target = (start + CENTRED) / 2                    # hand placement is easily 1 cm off: only half of it carries on
+    log("start", 0, start, "target %.1f" % target)
 
     origin, h = (0.0, 0.0), 0                         # this piece's frame: origin, direction (0 +x, 1 +y, ...)
     dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)]
@@ -457,9 +480,9 @@ def map_street():
                 add(tiles, "left", corner_mid)
                 points.append(world(tiles * TILE))
                 print(f"Left turn: bump at {where:.1f} cm -> corner middle {tiles} tiles; "
-                      f"backing up {BUMP_BACK:.1f} cm", flush=True)
+                      f"backing up {bump_back(1):.1f} cm", flush=True)
                 log("left-turn", p, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (where, wall, corner_mid))
-                wheels(-BUMP_BACK, -BUMP_BACK, BACK_SPEED)   # nose on the wall -> axle CORNER_STOP before the middle
+                wheels(-bump_back(1), -bump_back(1), BACK_SPEED)   # nose on the wall -> axle at the turn start
                 corner_turn(1)
                 direction = 1
             else:
@@ -486,19 +509,22 @@ def map_street():
                 add(tiles, "right", corner_mid)
                 points.append(world(tiles * TILE))
                 print(f"Right turn: bump at {nose:.1f} cm -> corner middle {tiles} tiles; "
-                      f"backing up {BUMP_BACK:.1f} cm", flush=True)
+                      f"backing up {bump_back(-1):.1f} cm", flush=True)
                 log("right-turn", nose - BODY_FRONT, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (nose, wall, corner_mid))
-                wheels(-BUMP_BACK, -BUMP_BACK, BACK_SPEED)
+                wheels(-bump_back(-1), -bump_back(-1), BACK_SPEED)
                 corner_turn(-1)
                 direction = -1
-            d = us_median(5)                                  # a wall right after the turn must be near the target
-            log("after-turn", 0, d, "target %.1f" % target)
-            if d is None or (d <= WALL_MAX and d > target + TURN_CHECK):
-                raise Unexpected("after the turn the right wall reads %s cm (target %.1f): the turn went wrong"
-                                 % ("<%.0f" % US_MIN if d is None else "%.1f" % d, target))
+            along, inside = corner_end(direction)
+            expect = target + (inside if direction > 0 else -inside)   # left turns end toward the left
+            d = us_median(5)                                  # a wall right after the turn must be near that
+            log("after-turn", 0, d, "expect %.1f" % expect)
+            if d is not None and d <= WALL_MAX and d > expect + TURN_CHECK:
+                raise Unexpected("after the turn the right wall reads %.1f cm (expected ~%.1f): the turn went wrong"
+                                 % (d, expect))
+            if d is None:
+                log("after-turn", 0, "", "too close to read: the wall following steers away")
             origin = world(tiles * TILE)
             h = (h + direction) % 4
-            along, _ = corner_end()
             start_ref, half = along, True
     except Timeout:
         print("Time limit reached", flush=True)

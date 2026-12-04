@@ -5,6 +5,10 @@ No driving from or back to the origin yet.
 
     python3 phase11.py                       map relative to the entrance
     python3 phase11.py s1x s1y s2x s2y       same, map also given in grid coordinates (e.g. 1 3 1 2)
+    python3 phase11.py s1x s1y s2x s2y origin
+                                             start at the origin instead: axle centred on (0, 0), facing +y;
+                                             drive over open floor to the entrance (along y, then x, then 1 tile
+                                             into the entrance; 90 deg spins), then map
 
 Place the robot by hand: wheel axle on the entrance line (between s1 and s2), centred, facing into
 the street (s1 on its left). It follows the right wall (turret_map11.py), uses the grid lines under it
@@ -118,8 +122,38 @@ def draw(tiles, entrance_tile, exit_tile):
     return "\n".join(rows)
 
 
+def approach_plan(entrance, h0):
+    """Moves from the origin (facing +y) to the entrance: [(spin_deg, heading, dist_cm, start_coord_tiles)].
+    Along y to the line one tile before the entrance, along x, then face into the street and drive 1 tile."""
+    ax, ay = entrance[0] - DIRS[h0][0] * T, entrance[1] - DIRS[h0][1] * T
+    legs = []                                          # (heading index, cm)
+    if abs(ay) > 0.5:
+        legs.append((1 if ay > 0 else 3, abs(ay)))
+    if abs(ax) > 0.5:
+        legs.append((0 if ax > 0 else 2, abs(ax)))
+    legs.append((h0, T))
+    merged = []
+    for h, d in legs:
+        if merged and merged[-1][0] == h:
+            merged[-1] = (h, merged[-1][1] + d)
+        else:
+            merged.append((h, d))
+    moves, h, x, y = [], 1, 0.0, 0.0
+    for nh, d in merged:
+        turn = {0: 0, 1: 90, 2: 180, 3: -90}[(nh - h) % 4]
+        start = (y if nh in (1, 3) else x) / T
+        moves.append((turn, nh, d, start))
+        x, y, h = x + DIRS[nh][0] * d, y + DIRS[nh][1] * d, nh
+    return moves
+
+
 def main():
     a = sys.argv[1:]
+    from_origin = "origin" in a
+    a = [x for x in a if x != "origin"]
+    if from_origin and len(a) != 4:
+        print("origin needs s1 and s2: python3 phase11.py s1x s1y s2x s2y origin   (no motors started)")
+        return 2
     s1 = s2 = entrance = h0 = None
     if a:
         try:
@@ -135,6 +169,10 @@ def main():
             print("s1 and s2 must be neighbouring grid points (one tile apart). No motors started.")
             return 2
         print(f"s1 {s1}, s2 {s2} -> entrance {pt(entrance)}, street goes {DIR_NAME[h0]}", flush=True)
+    moves = approach_plan(entrance, h0) if from_origin else []
+    for turn, nh, d, st in moves:
+        print(f"  from the origin: {'spin %+d deg, ' % turn if turn else ''}drive {d / T:g} tiles {DIR_NAME[nh]}",
+              flush=True)
 
     signal.signal(signal.SIGTERM, on_sigterm)
     tm.left_motor = Motor(tm.LEFT_MOTOR_PORT)
@@ -168,6 +206,19 @@ def main():
             return 0
         tm.t_start = time.time()
         tm.log("ready", 0, "", "sensors ready after %.1f s" % (time.time() - tw))
+        if moves:
+            try:
+                for turn, nh, d, st in moves:
+                    if turn:
+                        tm.spin(turn)
+                    half = abs(st - round(st)) > 0.25
+                    tm.log("leg", 0, "", "spin %+d, %.1f cm %s" % (turn, d, DIR_NAME[nh]))
+                    tm.drive_straight(d, half)
+            except (tm.Unexpected, tm.Stuck, tm.Timeout) as e:
+                tm.stop(0.1)
+                print(f"STOPPED on the way to the entrance: {e}", flush=True)
+                return 0
+            print(f"At the entrance ({time.time() - tm.t_start:.1f} s): mapping", flush=True)
 
         segments, points, status = tm.map_street()
         t_map = time.time() - tm.t_start

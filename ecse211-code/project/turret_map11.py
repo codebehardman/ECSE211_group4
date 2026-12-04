@@ -661,6 +661,49 @@ def look_for_wall_ahead(pos_now, wall_at):
         time.sleep(0.01)
 
 
+def drive_straight(dist, half):
+    """Open floor (no wall to follow): drive dist cm straight ahead, steering by heading (wheel encoders,
+    replaced by the heading from each grid line); grid lines also correct the distance. half: grid lines at
+    (k + 1/2) tiles from the start. A touch stops the robot (Unexpected). Returns the distance error left."""
+    e0 = encoders()
+    ref = [0.0]
+    lines = LineWatch()
+    heading = 0.0
+    last_enc = encoders()
+    stall = StallWatch()
+    while True:
+        check_time()
+        p = ref[0] + travel_since(e0)
+        if touched():
+            stop(0.1)
+            raise Unexpected("touch on open floor at %.1f of %.1f cm: something in the way" % (p, dist))
+        rem = dist - p
+        if rem <= 0.3:
+            stop(0.1)
+            log("leg-end", p, "", "leg %.1f cm done, heading %.1f" % (dist, heading))
+            return rem
+        l, r = encoders()
+        heading += math.degrees(((r - last_enc[1]) - (l - last_enc[0])) * CM_PER_DEG / TRACK)
+        last_enc = (l, r)
+        ev = lines.update(p)
+        if ev is not None:
+            line_pos, line_heading = ev
+            fix = line_fix(line_pos, half)
+            note = ("grid line at %.1f (open floor): position %+.1f cm" % (line_pos + LIGHT_AHEAD + fix, fix)
+                    if fix is not None else "line at %.1f (open floor) off the grid: kept" % (line_pos + LIGHT_AHEAD))
+            if fix is not None:
+                ref[0] += fix
+            if line_heading is not None and abs(line_heading) <= LINE_MAX_DEG:
+                note += ", heading %.1f -> %.1f" % (heading, line_heading)
+                heading = line_heading
+            log("line", ref[0] + travel_since(e0), "", note)
+        speed = SLOW_SPEED if rem < 6 else DRIVE_SPEED
+        corr = max(-MAX_CORR, min(MAX_CORR, KH * heading))   # + = turn right
+        set_speeds(speed + corr, speed - corr)
+        stall.update(speed)
+        time.sleep(0.01)
+
+
 # ---------- mapping ----------
 
 def map_street():

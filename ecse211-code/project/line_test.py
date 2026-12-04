@@ -5,7 +5,7 @@ each light sensor sees each line.
 
     python3 line_test.py [cm] [speed]      default 100 cm at 100 deg/s (wheels)
 
-Place the robot square to the lines. Left light sensor S1 (EV3, green channel), right light sensor
+Place the robot square to the lines. Left light sensor S1 (EV3, reflected red), right light sensor
 S2 (NXT, red LED). Prints, per line: where each sensor saw it (start, end, middle, darkest reading),
 the left - right offset, and the spacing between lines. Every reading goes to line_test_log.csv.
 Stops on the touch sensor, the stall stop, or Ctrl+C / pkill (reset_brick in finally).
@@ -17,7 +17,8 @@ import time
 from utils.brick import Motor, EV3ColorSensor, NXTColorSensor, TouchSensor, reset_brick, BrickPi3
 import turret_map11 as tm
 
-LEFT_THRESHOLD = 83           # EV3 green: floor ~95, line ~71
+LEFT_THRESHOLD = 19           # EV3 reflected red: floor ~22, line ~16 (its colour modes update too rarely
+                              # while driving: they missed the lines)
 RIGHT_THRESHOLD = 445         # NXT red LED raw: floor ~482, line ~409
 KP_STRAIGHT = 2.0             # deg/s per wheel-degree of difference, keeps the wheels together
 MIN_LINE_CM = 0.2             # a dark patch shorter than this is noise
@@ -35,7 +36,7 @@ def ready(s, t=6.0):
 
 def left_value(sensor):
     v = sensor.get_value()
-    return v[1] if isinstance(v, list) and len(v) > 1 else None
+    return v if isinstance(v, (int, float)) else None
 
 
 def find_lines(samples, threshold):
@@ -71,12 +72,12 @@ def main():
     signal.signal(signal.SIGTERM, on_sigterm)
     tm.left_motor = Motor(tm.LEFT_MOTOR_PORT)
     tm.right_motor = Motor(tm.RIGHT_MOTOR_PORT)
-    left = EV3ColorSensor(1, mode="component")
+    left = EV3ColorSensor(1, mode="red")
     right = NXTColorSensor(2)
     right.brick.set_sensor_type(right.port, BrickPi3.SENSOR_TYPE.NXT_COLOR_RED)
     tm.touch = TouchSensor(tm.TOUCH_SENSOR_PORT)
     log = open("line_test_log.csv", "w")
-    log.write("time,pos_cm,left_green,right_red\n")
+    log.write("time,pos_cm,left_red,right_red\n")
     ls, rs = [], []
     reason = "distance reached"
     try:

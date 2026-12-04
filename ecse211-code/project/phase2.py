@@ -101,10 +101,12 @@ def drive_street(segs, target):
             print(f"{i}. {s['tiles']} tiles to the exit: done", flush=True)
             return
         d = 1 if s["turn"] == "left" else -1
-        drive_piece(ref, half, target, goal - tm.CORNER[d]["stop"], first)
+        # hold the piece TURN_OUTSIDE toward the outside of the coming corner (right turn: further from the right
+        # wall; left turn: closer to it), so the turn clears the inside wall edge
+        drive_piece(ref, half, target - d * tm.TURN_OUTSIDE, goal - tm.CORNER[d]["stop"], first)
         print(f"{i}. {s['tiles']} tiles, turning {s['turn']}", flush=True)
         lost = tm.corner_turn(d, target)
-        ref, half = tm.corner_end(d)[0] - lost, True
+        ref, half = tm.corner_end(d)[0] - lost - tm.TURN_OUTSIDE, True   # started that far back along the new street
         first = tm.us_median(5)
         tm.log("after-turn", 0, first, "")
         moved, first = tm.sidestep_if_close(first, target)

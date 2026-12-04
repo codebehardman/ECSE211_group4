@@ -404,6 +404,11 @@ STEP_TOL = 0.5                # cm around the expected right-wall reading
 TOUCH_BACKOFF = 2.0           # cm to back off when the touch sensor fires during a turn
 TURN_STALL = (0.5, 0.3)       # turn moves: wheels under 30% of the commanded amount over 0.5 s = a wheel / light
                               # sensor caught on a wall edge (the touch sensor can't feel the sides) -> back off, go on
+TURN_OUTSIDE = 2.0            # cm: start a corner turn this far toward the outside of the corner (away from the inside
+                              # wall edge, which the right side / wheels clipped: ~0.1 cm clearance centred, ~1.3 with
+                              # 2 cm; the outer wall is touched either way and handled by the touch rule)
+OUTSIDE_MAX_DEG = 6.0         # deg, steepest heading used to drift that way while looking for the wall ahead
+outside_done = [0.0]          # cm actually drifted toward the outside in the last look_for_wall_ahead
 OPEN_TURN_SPEED = 150         # deg/s, spins and forward move of corner turns on open floor (90 / 70 in a street)
 
 
@@ -685,18 +690,25 @@ def look_for_wall_ahead(pos_now, wall_at):
     Steers straight by heading (wheel encoders, replaced by the heading from each grid line), so a turn
     that came out crooked gets straightened instead of drifting into a side wall. A bump while still
     more than BUMP_MAX_ANGLE crooked is a side wall: stop instead of mapping a corner.
+    Drifts TURN_OUTSIDE to the left on the way (a bump here means a right turn: start it away from the inside
+    wall edge on the right).
     Returns the nose position at the bump, or None if there was no wall (end of street).
     """
     e0 = encoders()
     ref = [pos_now]
     lines = LineWatch()
     heading = 0.0                                      # deg, + = pointing left
+    side = 0.0                                         # cm drifted left since the wall ended
+    last_p = pos_now
     last_enc = encoders()
     stall = StallWatch()
     while True:
         check_time()
         p = ref[0] + travel_since(e0)
         nose = p + TOUCH_AHEAD
+        side += math.sin(math.radians(heading)) * (p - last_p)
+        last_p = p
+        outside_done[0] = side
         if touched():
             stop(0.1)
             if abs(heading) > BUMP_MAX_ANGLE:
@@ -725,7 +737,10 @@ def look_for_wall_ahead(pos_now, wall_at):
                 heading = line_heading
             log("line", ref[0] + travel_since(e0), "", note)
         speed = SLOW_SPEED if nose > wall_at - SLOW_BEFORE else DRIVE_SPEED
-        corr = max(-MAX_CORR, min(MAX_CORR, KH * heading))   # + = turn right
+        want = max(-OUTSIDE_MAX_DEG, min(OUTSIDE_MAX_DEG, 3.0 * (TURN_OUTSIDE - side)))
+        if nose > wall_at - SLOW_BEFORE:
+            want = 0.0                                 # square to the wall ahead for the bump
+        corr = max(-MAX_CORR, min(MAX_CORR, KH * (heading - want)))   # + = turn right
         set_speeds(speed + corr, speed - corr)
         stall.update(speed)
         time.sleep(0.01)
@@ -927,7 +942,11 @@ def map_street(expected=None):
                 wheels(-bump_back(-1), -bump_back(-1), BACK_SPEED)
                 lost = corner_turn(-1, target)
                 direction = -1
+                along_fix = max(outside_done[0], 0.0)     # drifted left = starts that much back along the new street
+                log("right-turn", 0, "", "turn started %.1f cm left of centre" % outside_done[0])
             along, inside = corner_end(direction)
+            if direction < 0:
+                along -= along_fix
             if lost > 0.05:                               # a touch cut the turn's forward move short
                 along -= lost
                 log("after-turn", along, "", "turn cut short: starting %.1f cm back" % lost)

@@ -98,7 +98,7 @@ CORNER = {+1: {"stop": 7.5, "shift": 20.0, "inside": 2.0},      # left
 # Hand-set: both spins of a turn are multiplied by this. Left turns overturned on the street (robot leaned left
 # after them), so they are cut a bit.
 TURN_SCALE = {+1: 0.95,       # left: 70 + 20 deg -> 66.5 + 19 deg
-              -1: 1.00}       # right
+              -1: 0.97}       # right: 69 + 21 deg -> 66.9 + 20.4 deg (ended too far inside, sensor scratched)
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop

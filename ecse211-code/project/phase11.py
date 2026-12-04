@@ -7,7 +7,8 @@ No driving from or back to the origin yet.
     python3 phase11.py s1x s1y s2x s2y       same, map also given in grid coordinates (e.g. 1 3 1 2)
 
 Place the robot by hand: wheel axle on the entrance line (between s1 and s2), centred, facing into
-the street (s1 on its left). It follows the right wall (turret_map11.py), turns at every corner,
+the street (s1 on its left). It follows the right wall (turret_map11.py), uses the grid lines under it
+(two light sensors) to correct its position and heading, turns at every corner,
 stops at the end of the street, prints the map and saves phase11_map.json; every reading goes to
 phase11_log.csv. Ctrl+C / pkill stops it cleanly (reset_brick in finally).
 """
@@ -17,7 +18,7 @@ import math
 import signal
 import sys
 import time
-from utils.brick import Motor, EV3UltrasonicSensor, TouchSensor, reset_brick
+from utils.brick import Motor, EV3UltrasonicSensor, TouchSensor, EV3ColorSensor, NXTColorSensor, reset_brick, BrickPi3
 import turret_map11 as tm
 
 MAP_X = (-1, 8)               # grid range (spec)
@@ -140,14 +141,27 @@ def main():
     tm.right_motor = Motor(tm.RIGHT_MOTOR_PORT)
     tm.us = EV3UltrasonicSensor(tm.US_SENSOR_PORT)
     tm.touch = TouchSensor(tm.TOUCH_SENSOR_PORT)
+    tm.light_left = EV3ColorSensor(tm.LIGHT_LEFT_PORT, mode="red")
+    tm.light_right = NXTColorSensor(tm.LIGHT_RIGHT_PORT)
+    tm.light_right.brick.set_sensor_type(tm.light_right.port, BrickPi3.SENSOR_TYPE.NXT_COLOR_RED)
     tm.log_file = open("phase11_log.csv", "w")
     tm.log_file.write("time,phase,pos_cm,reading_cm,note\n")
     tm.log_file.flush()
     result = {"s1": s1, "s2": s2, "status": None, "segments": [], "points_street_frame_tiles": []}
     try:
         tw = time.time()
-        while (tm.us.get_cm() is None or tm.touch.get_value() is None) and time.time() - tw < 5:
+        while (tm.us.get_cm() is None or tm.touch.get_value() is None
+               or None in tm.light_values()) and time.time() - tw < 6:
             time.sleep(0.1)
+        lv, rv = tm.light_values()
+        print(f"Light sensors: left {lv} (line below {tm.LEFT_THRESHOLD}), right {rv} (line below {tm.RIGHT_THRESHOLD})",
+              flush=True)
+        if lv is None or rv is None:
+            print("A light sensor isn't answering: mapping without grid lines.", flush=True)
+            if lv is None:
+                tm.light_left = None
+            if rv is None:
+                tm.light_right = None
         if tm.touched():
             print("Touch sensor is pressed before starting (nose against something?). No motors started.",
                   flush=True)

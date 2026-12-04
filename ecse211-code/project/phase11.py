@@ -245,6 +245,7 @@ def _travel(dist, speed, watch, sg):
     target = abs(dist) / tm.CM_PER_DEG
     e0 = tm.encoders()
     t0 = time.time()
+    stall = tm.StallWatch()                      # blocked wheels -> tm.Stuck: motors stop, script ends
     while time.time() - t0 < target / max(speed, 1) * 2.5 + 3:
         tm.check_time()
         l, r = tm.encoders()
@@ -260,6 +261,7 @@ def _travel(dist, speed, watch, sg):
         v = min(speed, tm.MIN_SPEED + SPEED_UP * (time.time() - t0), speed * rem / TRAVEL_RAMP)
         v = max(tm.MIN_SPEED, v)
         tm.drive_straight(sg * v, e0)
+        stall.update(v)
         time.sleep(0.01)
     tm.stop(0.15)
 

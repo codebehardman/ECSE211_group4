@@ -122,7 +122,7 @@ CORNER = {+1: {"stop": 13.6, "shift": 40.0, "inside": 0.0},     # left
           -1: {"stop": 13.6, "shift": 40.0, "inside": 0.0}}     # right
 # Hand-set: both spins of a turn are multiplied by this. Left turns overturned on the street (robot leaned left
 # after them), so they are cut a bit.
-TURN_SCALE = {+1: 1.05,       # left  (0.95 for the old turn shape; the 27 x 22 turn still bumped at 1.00 -> sharper)
+TURN_SCALE = {+1: 1.00,       # left  (1.05 overturned: wheels caught the left edge of the street)
               -1: 0.95}       # right (1.00 and 1.05 came out pointing left -> bad maps)
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
@@ -216,12 +216,15 @@ class StallWatch:
             self.reset()
 
 
-def wheels(l_cm, r_cm, dps, watch_touch=False, step=None):
+def wheels(l_cm, r_cm, dps, watch_touch=None, step=None):
     """
     Move the wheels l_cm / r_cm (signed), faster wheel at dps, both in proportion; slow down over the
-    last WHEEL_RAMP wheel deg. Stall stop. watch_touch: stop early if the touch sensor is pressed.
+    last WHEEL_RAMP wheel deg. Stall stop. watch_touch: stop as soon as the touch sensor is pressed
+    (default: on for every move except straight backing up, which moves away from what was touched).
     step: called every loop (e.g. to watch for grid lines). Returns True if it stopped because of the touch sensor.
     """
+    if watch_touch is None:
+        watch_touch = not (l_cm < 0 and r_cm < 0)
     big = max(abs(l_cm), abs(r_cm))
     if big < 0.05:
         return False
@@ -259,7 +262,7 @@ def spin(angle_deg, dps=None):
     if abs(angle_deg) >= SLIP_MIN_DEG:
         travel += SPIN_SLIP
     s = 1 if angle_deg > 0 else -1
-    wheels(-s * travel, s * travel, dps or TURN_SPEED)
+    return wheels(-s * travel, s * travel, dps or TURN_SPEED)
 
 
 # ---------- sensors ----------
@@ -373,15 +376,66 @@ def corner_end(direction):
     return shift_dist(direction) * math.cos(math.radians(c["shift"])), c["inside"]
 
 
-def corner_turn(direction):
-    """From CORNER[direction]["stop"] before the corner middle: spin 90 - shift, forward, spin shift.
-    direction: +1 = left, -1 = right."""
+STEP_DEG = 3.0                # deg per step in the last part of a corner turn
+STEP_WINDOW = 12.0            # deg: the stepped part runs from (shift - this) to at most (shift + this)
+STEP_TOL = 0.5                # cm around the expected right-wall reading
+TOUCH_BACKOFF = 2.0           # cm to back off when the touch sensor fires during a turn
+
+
+def turn_move(fn, what):
+    """Run one move of a corner turn; on a touch: stopped already, back off TOUCH_BACKOFF and go on."""
+    if fn():
+        log("turn-touch", 0, "", "touch during %s: stopped, backing off %.1f cm" % (what, TOUCH_BACKOFF))
+        print(f"  touch during the {what}: stopped, backing off", flush=True)
+        wheels(-TOUCH_BACKOFF, -TOUCH_BACKOFF, BACK_SPEED)
+        return True
+    return False
+
+
+def corner_turn(direction, expect=None):
+    """From CORNER[direction]["stop"] before the corner middle: spin 90 - shift, forward, then the last
+    spin in STEP_DEG steps, reading the right wall after each one. The wall of the new street is then
+    on the right: a left turn stops as soon as the reading is no longer below expect (turning further
+    swings the nose away from that wall: too far); a right turn keeps going until the reading is down to
+    expect (before that the nose still points away from the wall: not far enough). The stepped part stays
+    within STEP_WINDOW of the planned angle; with no usable wall reading it ends at the planned angle.
+    Every move stops on the touch sensor. direction: +1 = left, -1 = right."""
+    if expect is None:
+        expect = CENTRED
     sh = CORNER[direction]["shift"]
     k = TURN_SCALE[direction]
-    spin(direction * (90 - sh) * k)
+    turn_move(lambda: spin(direction * (90 - sh) * k), "first spin")
     d = shift_dist(direction)
-    wheels(d, d, SLOW_SPEED)
-    spin(direction * sh * k)
+    e0 = encoders()
+    if turn_move(lambda: wheels(d, d, SLOW_SPEED), "forward move"):
+        rest = d - travel_since(e0) - TOUCH_BACKOFF   # travel_since counts the back-off too
+        log("turn-touch", 0, "", "forward move cut short, %.1f cm left out" % max(rest, 0))
+    turned = (sh - STEP_WINDOW) * k
+    turn_move(lambda: spin(direction * turned), "second spin")
+    plan, top = sh * k, (sh + STEP_WINDOW) * k
+    done = False
+    while turned + STEP_DEG <= top + 0.01:
+        check_time()
+        turn_move(lambda: spin(direction * STEP_DEG), "turn step")
+        turned += STEP_DEG
+        r = us_median(3)
+        log("turn-step", turned, r, "expect %.1f" % expect)
+        if r is None:                                 # too close to read
+            ok = direction < 0                        # left: nose into the wall, keep turning; right: overturned
+        elif r > WALL_MAX:
+            ok = False                                # no wall seen yet: keep turning
+        elif direction > 0:
+            ok = r >= expect - STEP_TOL
+        else:
+            ok = r <= expect + STEP_TOL
+        if ok and turned >= plan - STEP_WINDOW + STEP_DEG:
+            done = True
+            break
+    if not done:                                      # never matched: use the planned angle
+        log("turn-step", turned, "", "no match: back to the planned %.1f" % plan)
+        turn_move(lambda: spin(direction * (plan - turned)), "turn back to plan")
+        turned = plan
+    log("turn-end", turned, "", "last spin %.1f deg (planned %.1f)" % (turned, plan))
 
 
 # ---------- grid ----------
@@ -456,7 +510,9 @@ def follow_wall(start_ref, half, target, first=None, stop_at=None):
             stop(0.1)
             log("reached", p, "", "stop at %.1f" % stop_at)
             return ("reached", pos(), None)
+        pressed = touched()
         raw = us_raw()
+        pressed = pressed or touched()
         l, r = encoders()
         heading += math.degrees(((r - last_enc[1]) - (l - last_enc[0])) * CM_PER_DEG / TRACK)
         last_enc = (l, r)
@@ -477,7 +533,7 @@ def follow_wall(start_ref, half, target, first=None, stop_at=None):
                     note += ", heading %.1f -> %.1f" % (heading, line_heading)
                     heading = line_heading
                 log("line", p, "", note)
-        if touched():
+        if pressed or touched():
             stop(0.1)
             p = pos()
             nose = p + TOUCH_AHEAD
@@ -656,7 +712,7 @@ def map_street():
                       f"backing up {bump_back(1):.1f} cm", flush=True)
                 log("left-turn", p, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (where, wall, corner_mid))
                 wheels(-bump_back(1), -bump_back(1), BACK_SPEED)   # nose on the wall -> axle at the turn start
-                corner_turn(1)
+                corner_turn(1, target)
                 direction = 1
             else:
                 if kind == "bump-right":
@@ -693,7 +749,7 @@ def map_street():
                       f"backing up {bump_back(-1):.1f} cm", flush=True)
                 log("right-turn", nose - TOUCH_AHEAD, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (nose, wall, corner_mid))
                 wheels(-bump_back(-1), -bump_back(-1), BACK_SPEED)
-                corner_turn(-1)
+                corner_turn(-1, target)
                 direction = -1
             along, inside = corner_end(direction)
             expect = target + (inside if direction > 0 else -inside)   # left turns end toward the left

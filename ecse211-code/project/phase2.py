@@ -45,6 +45,7 @@ DIRS = p11.DIRS
 PARK_STEP = 5.0               # deg per spin step
 PARK_MARGIN = 1.0             # cm kept below the boxes (the y = 0 line) by the front corners
 PARK_BACK_GAP = 1.0           # cm from the back of the robot to the d1-d2 line at the end
+PARK_MEASURE_BACK = 20.0      # cm to back up to get the ultrasonic under a box when it sees none at the turn start
 
 
 def on_sigterm(signum, frame):
@@ -145,6 +146,13 @@ def park(x_now, drop_x):
     """From facing -x in the bottom-row corridor at x_now: turn to facing +y with the back PARK_BACK_GAP above
     the board edge, centred on drop_x. Returns what unpark needs to drive the same way out."""
     d = tm.us_median(7)                               # sensor points right = +y, at the box above
+    if d is None or not 2 <= d <= 15:                 # sensor not under a box here: back up until it is
+        tm.wheels(-PARK_MEASURE_BACK, -PARK_MEASURE_BACK, tm.BACK_SPEED)
+        x_now += PARK_MEASURE_BACK
+        d2 = tm.us_median(7)
+        tm.log("park", 0, d2, "first reading %s (no box above): backed %.0f cm and measured again"
+               % (d, PARK_MEASURE_BACK))
+        d = d2
     a0 = -(d + tm.US_RIGHT) if d is not None and 2 <= d <= 15 else -T / 2
     moves, a90, shift = park_plan(a0)
     start_x = drop_x - shift
@@ -272,19 +280,28 @@ def main():
                 tm.drive_straight(d, abs(st - round(st)) > 0.25, tm.OPEN_SPEED)
             print(f"At the entrance ({time.time() - tm.t_start:.1f} s)", flush=True)
 
-        start = tm.us_median(7)
-        if start is not None and tm.TARGET_RANGE[0] <= start <= tm.TARGET_RANGE[1]:
-            target = (start + tm.CENTRED) / 2
-        else:
-            target = tm.CENTRED
-        print(f"Start: right wall {start} cm, holding {target:.1f}", flush=True)
-        tm.log("start", 0, start, "target %.1f" % target)
         paddle.set_dps(speed)
         print(f"Paddle on at {speed:g} deg/s", flush=True)
-        drive_street(segs, target)
+        found, points, status = tm.map_street(expected=segs)    # same driving as the mapping, map as a check
         paddle.set_dps(0)
-        print(f"Street done ({time.time() - tm.t_start:.1f} s), paddle off", flush=True)
+        print(f"Street done ({status}, {time.time() - tm.t_start:.1f} s), paddle off", flush=True)
+        same = [(f["tiles"], f["turn"]) for f in found] == [(s["tiles"], s["turn"]) for s in segs]
+        print("Street as driven: " + ", ".join(f"{f['tiles']} {f['turn']}" for f in found) +
+              (" (same as the map)" if same else "  -- NOT the same as the map"), flush=True)
+        tm.log("street", 0, "", "driven %s, map %s" % ([(f["tiles"], f["turn"]) for f in found],
+                                                       [(s["tiles"], s["turn"]) for s in segs]))
+        if status != "end":
+            print("The street wasn't finished: stopping here.", flush=True)
+            return 0
+        a_, b_ = points[-2], points[-1]                # back onto the exit line
+        back = tm.ahead_end[0] - math.hypot(b_[0] - a_[0], b_[1] - a_[1])
+        if back > 0.3:
+            tm.wheels(-back, -back, tm.BACK_SPEED)
         if not full:
+            return 0
+        if not same:
+            print("Driven street differs from the map: not planning the open-floor trips on it. Stopped.",
+                  flush=True)
             return 0
 
         pose = [exit_[0], exit_[1], h_out]

@@ -17,7 +17,7 @@ Mapping (map_street): right-wall following.
   - Right wall gone (confirmed over a few cm) = the street turns right or ends. A right corner always has
     a wall straight ahead (the far side of the corner square); the end of the street doesn't. So drive on,
     slowly near where that wall would be: bump = right corner (exact position, back up, turn right);
-    no bump by TOUCH_TOL past it = end of street, stop. (Looking right after a right turn can't tell the
+    no bump by END_SEARCH past it = end of street, stop. (Looking right after a right turn can't tell the
     two apart: the sensor then sees the end of the wall that just ended, in both cases.)
   - Corner turn (both ways): spin 90 - SHIFT_DEG, drive forward, spin SHIFT_DEG (a plain 90 deg spin
     doesn't fit in the street with this body).
@@ -65,9 +65,14 @@ US_MIN = 3.0                  # cm, readings below this are not real (the sensor
 WALL_MAX = 25.0               # cm, a reading above this = no wall on the right
 TARGET_RANGE = (2.5, 15.0)    # cm, believable start reading (centred: ~6)
 GLITCH_JUMP = 6.0             # cm, a wall reading this far from the last good one is ignored as a glitch
-KP = 6.0                      # deg/s of steering per cm off the target distance
-KH = 3.0                      # deg/s of steering per deg of heading toward / away from the wall
-MAX_CORR = 40.0               # deg/s, most steering (each wheel +/-)
+# Steering: the distance error asks for an angle toward / away from the wall (K_ANGLE deg per cm, at most
+# MAX_APPROACH deg), and the wheels steer to that angle. So a big error (e.g. 10 cm too far after a bad turn)
+# makes the robot ease back at <= MAX_APPROACH deg instead of diving into the wall.
+K_ANGLE = 2.0                 # deg of approach angle per cm off the target distance
+MAX_APPROACH = 8.0            # deg, steepest angle toward / away from the wall
+KH = 4.0                      # deg/s of steering per deg of heading error
+MAX_CORR = 30.0               # deg/s, most steering (each wheel +/-)
+SLOPE_BLEND = 0.15            # how much each new wall-slope estimate pulls the wheel-encoder heading
 SLOPE_WINDOW = 8.0            # cm of driving used to estimate the angle to the wall
 MAX_HEADING = 20.0            # deg, bigger angles from the slope are not believed
 OPEN_CONFIRM = 3.0            # cm driven with no wall before the wall counts as gone
@@ -86,7 +91,10 @@ CORNER_STOP = math.hypot(BODY_FRONT, NOSE_HALF) - TILE / 2 + CORNER_MARGIN   # =
 SHIFT_DEG = 20.0              # deg
 BUMP_BACK = CORNER_STOP - (BODY_FRONT - TILE / 2)   # = 2.7 cm: from "nose on the wall ahead" back to the turn start
 SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a grid line (a wall ahead could be there)
-TOUCH_TOL = 7.0               # cm, a bump further than this from a grid line is not a street wall -> stop
+TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
+BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop
+END_SEARCH = 7.0              # cm past where the wall ahead would be before calling it the end of the street
+TURN_CHECK = 6.0              # cm, after a turn a right wall further than target + this = the turn went wrong -> stop
 
 STALL_TIME = 0.6              # s: wheels turning < STALL_FRACTION x 0.5 of the commanded amount over this long
 STALL_FRACTION = 0.3          #    = blocked -> stop
@@ -314,11 +322,16 @@ def follow_wall(start_ref, half, target):
     last_good = target
     open_since = None               # position where the wall first read as gone
     seen_wall = False               # any wall reading in this piece yet
+    heading = 0.0                   # deg to the wall, + = pointing away (left); wheel encoders + wall slope
+    last_enc = encoders()
     stall = StallWatch()
     while True:
         check_time()
         p = pos()
         raw = us_raw()
+        l, r = encoders()
+        heading += math.degrees(((r - last_enc[1]) - (l - last_enc[0])) * CM_PER_DEG / TRACK)
+        last_enc = (l, r)
         if touched():
             stop(0.1)
             p = pos()
@@ -326,6 +339,8 @@ def follow_wall(start_ref, half, target):
             g = nearest_grid(nose, half)
             if abs(nose - g) > TOUCH_TOL:
                 raise Unexpected("bump at %.1f cm, %.1f cm from any grid line: not a street wall" % (nose, abs(nose - g)))
+            if abs(heading) > BUMP_MAX_ANGLE:
+                raise Unexpected("bump while %.0f deg crooked: hit a side wall, not the wall ahead" % heading)
             d = us_median(5)
             right_wall = d is None or d <= WALL_MAX       # None = too close to read = wall
             log("bump", p, d, "nose %.1f, right wall: %s" % (nose, right_wall))
@@ -365,15 +380,15 @@ def follow_wall(start_ref, half, target):
             while len(hist) > 2 and hist[-1][0] - hist[0][0] > SLOPE_WINDOW:
                 hist.pop(0)
             slope = fit_slope(hist)
-            heading = 0.0
-            if slope is not None:
-                heading = math.degrees(math.atan(slope))  # + = moving away from the wall (pointing left)
-                if abs(heading) > MAX_HEADING:
-                    heading = 0.0
+            if slope is not None and hist[-1][0] - hist[0][0] >= SLOPE_WINDOW / 2:
+                sh = math.degrees(math.atan(slope))      # + = moving away from the wall (pointing left)
+                if abs(sh) <= MAX_HEADING:
+                    heading += SLOPE_BLEND * (sh - heading)
             d = sorted(recent)[len(recent) // 2]
-            corr = KP * (d - target) + KH * heading     # + = turn right, toward the wall
+            want = max(-MAX_APPROACH, min(MAX_APPROACH, -K_ANGLE * (d - target)))   # too far -> point toward it
+            corr = KH * (heading - want)                 # + = turn right, toward the wall
             corr = max(-MAX_CORR, min(MAX_CORR, corr))
-            log("follow", p, raw, "d %.1f heading %.1f corr %.0f" % (d, heading, corr))
+            log("follow", p, raw, "d %.1f heading %.1f want %.1f corr %.0f" % (d, heading, want, corr))
         nose = p + BODY_FRONT
         speed = SLOW_SPEED if next_grid(nose, half) - nose < SLOW_BEFORE else DRIVE_SPEED
         set_speeds(speed + corr, speed - corr)
@@ -384,14 +399,14 @@ def follow_wall(start_ref, half, target):
 def look_for_wall_ahead(pos_now, wall_at):
     """
     After the right wall ended: drive straight on (no wall to follow) until the nose bumps a wall at
-    wall_at (same frame), slowly over the last SLOW_BEFORE cm; give up TOUCH_TOL past it.
+    wall_at (same frame), slowly over the last SLOW_BEFORE cm; give up END_SEARCH past it.
     Returns the nose position at the bump, or None if there was no wall (end of street).
     """
     fast = (wall_at - SLOW_BEFORE) - (pos_now + BODY_FRONT)
     e0 = encoders()
     if fast > 0.5 and wheels(fast, fast, DRIVE_SPEED, watch_touch=True):
         return pos_now + travel_since(e0) + BODY_FRONT
-    rest = (wall_at + TOUCH_TOL) - (pos_now + travel_since(e0) + BODY_FRONT)
+    rest = (wall_at + END_SEARCH) - (pos_now + travel_since(e0) + BODY_FRONT)
     if rest > 0.5 and wheels(rest, rest, SLOW_SPEED, watch_touch=True):
         return pos_now + travel_since(e0) + BODY_FRONT
     return None
@@ -475,6 +490,11 @@ def map_street():
                 wheels(-BUMP_BACK, -BUMP_BACK, BACK_SPEED)
                 corner_turn(-1)
                 direction = -1
+            d = us_median(5)                                  # a wall right after the turn must be near the target
+            log("after-turn", 0, d, "target %.1f" % target)
+            if d is None or (d <= WALL_MAX and d > target + TURN_CHECK):
+                raise Unexpected("after the turn the right wall reads %s cm (target %.1f): the turn went wrong"
+                                 % ("<%.0f" % US_MIN if d is None else "%.1f" % d, target))
             origin = world(tiles * TILE)
             h = (h + direction) % 4
             along, _ = corner_end()

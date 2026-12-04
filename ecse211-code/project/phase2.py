@@ -45,7 +45,8 @@ STRAIGHT_NEAR = 10.0          # cm: a touch this close to a planned turn start =
 # stays under the boxes. Around 50 deg one wheel is ~2-3 cm past the board edge (someone catches it).
 PARK_STEP = 5.0               # deg per spin step
 PARK_MARGIN = 1.0             # cm kept below the boxes (the y = 0 line) by the front corners
-PARK_BACK_GAP = 0.0           # cm planned from the back of the robot to the d1-d2 line: with 1.0 it stopped ~2 cm
+PARK_BACK_GAP = 2.0           # cm planned from the back of the robot to the d1-d2 line (0.0 went over the edge;
+                              # with 1.0 it stopped ~2 cm
                               # short of the edge, so 0 plans 1 cm more backing (~1 cm gap on the board)
 
 

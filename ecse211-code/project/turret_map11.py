@@ -422,7 +422,7 @@ def wall_eq(raw, heading):
     return raw * math.cos(hr) - US_AHEAD * math.sin(hr) + US_RIGHT * (math.cos(hr) - 1)
 
 
-def follow_wall(start_ref, half, target, first=None):
+def follow_wall(start_ref, half, target, first=None, stop_at=None):
     """
     Follow the right wall from start_ref (axle position in this street piece's frame: 0 = entrance
     line; after a corner: cm past the corner middle). half: grid lines at (k + 1/2) tiles.
@@ -431,6 +431,7 @@ def follow_wall(start_ref, half, target, first=None):
     or ("open", pos, wall_end) when the right wall is gone (right turn or end of street).
     first: the right-wall reading right after a turn (None at the entrance): until the robot is back near the
     target, a wall up to AFTER_TURN_ALLOW above it still counts as the wall beside us.
+    stop_at: (driving a known map) stop when the axle reaches this position: returns ("reached", pos, None).
     """
     e0 = encoders()
     ref = [start_ref]
@@ -451,6 +452,10 @@ def follow_wall(start_ref, half, target, first=None):
     while True:
         check_time()
         p = pos()
+        if stop_at is not None and p >= stop_at:
+            stop(0.1)
+            log("reached", p, "", "stop at %.1f" % stop_at)
+            return ("reached", pos(), None)
         raw = us_raw()
         l, r = encoders()
         heading += math.degrees(((r - last_enc[1]) - (l - last_enc[0])) * CM_PER_DEG / TRACK)

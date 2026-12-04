@@ -194,6 +194,33 @@ def drive_straight(speed, e_ref):
     right_motor.set_dps(MOTOR_DIRECTION * (speed + corr))
 
 
+class StallWatch:
+    """
+    Stall stop for continuous driving: over each STALL_TIME window the wheels must turn at least
+    STALL_FRACTION of what the commanded speed asks for (same rule as wheels()), else raise Stuck.
+    Pauses (stops to look) count at most 0.1 s, so they don't look like a stall.
+    """
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.t = self.last = time.time()
+        self.e = encoders()
+        self.expect = 0.0
+
+    def update(self, speed):
+        now = time.time()
+        self.expect += abs(speed) * min(now - self.last, 0.1)
+        self.last = now
+        if now - self.t >= STALL_TIME:
+            l, r = encoders()
+            done = (abs(l - self.e[0]) + abs(r - self.e[1])) / 2
+            if self.expect > 30 and done < STALL_FRACTION * self.expect * 0.5:   # same rule as wheels()
+                stop(0.1)
+                raise Stuck("wheels blocked while driving (%.0f of ~%.0f deg)" % (done, self.expect))
+            self.reset()
+
+
 def stop(pause=0.15):
     set_speeds(0, 0)
     time.sleep(pause)
@@ -545,6 +572,7 @@ def drive_segment(start_ref, half):
         a0 = encoders()
         recent = []
         watch = []                                     # (pos, ahead) to spot "moving but not getting closer"
+        stall = StallWatch()
         while travel_since(a0) < FORWARD_STEP:
             check_time()
             raw = us_raw()
@@ -570,6 +598,7 @@ def drive_segment(start_ref, half):
                 watch = []
             speed = APPROACH_SPEED if ahead < SLOW_AHEAD - face else DRIVE_SPEED
             drive_straight(speed, a0)
+            stall.update(speed)
             if raw < stop_rd + 1.5:
                 d = us_median(3)                       # double-check while still rolling slowly
                 log("ahead-check", pos(), 0, d)
@@ -604,9 +633,11 @@ def drive_segment(start_ref, half):
         drive_straight(SIDE_SPEED, b0)
         turret_to(90 * side)
         pts, first_open, run, recent = [], None, 0, []
+        stall = StallWatch()
         while travel_since(b0) < SIDE_STEP:
             check_time()
             drive_straight(SIDE_SPEED, b0)
+            stall.update(SIDE_SPEED)
             raw = us_raw()
             recent = (recent + [raw])[-3:]
             d = sorted(recent)[len(recent) // 2]      # running median of 3

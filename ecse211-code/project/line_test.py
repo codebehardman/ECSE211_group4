@@ -3,7 +3,11 @@
 Grid-line test for the rebuilt robot: drive straight, slowly, across a few grid lines and record where
 each light sensor sees each line.
 
-    python3 line_test.py [cm] [speed]      default 100 cm at 100 deg/s (wheels)
+    python3 line_test.py [cm] [speed]          default 100 cm at 100 deg/s (wheels)
+    python3 line_test.py correct [cm] [speed]  same, but steering by the lines: at each line the heading from the
+                                               left/right timing (turret_map11.LineWatch, as in the mapping) replaces
+                                               the wheel-encoder heading and the robot steers back to straight.
+                                               Place it a few degrees crooked: later lines should read ~0 deg.
 
 Place the robot square to the lines. Left light sensor S1 (EV3, reflected red), right light sensor
 S2 (NXT, red LED). Prints, per line: where each sensor saw it (start, end, middle, darkest reading),
@@ -11,13 +15,14 @@ the left - right offset, and the spacing between lines. Every reading goes to li
 Stops on the touch sensor, the stall stop, or Ctrl+C / pkill (reset_brick in finally).
 """
 
+import math
 import signal
 import sys
 import time
 from utils.brick import Motor, EV3ColorSensor, NXTColorSensor, TouchSensor, reset_brick, BrickPi3
 import turret_map11 as tm
 
-LEFT_THRESHOLD = 19           # EV3 reflected red: floor ~22, line ~16 (its colour modes update too rarely
+LEFT_THRESHOLD = 17           # EV3 reflected red: floor ~21, line ~11-12 (its colour modes update too rarely
                               # while driving: they missed the lines)
 RIGHT_THRESHOLD = 445         # NXT red LED raw: floor ~482, line ~409
 KP_STRAIGHT = 2.0             # deg/s per wheel-degree of difference, keeps the wheels together
@@ -59,10 +64,17 @@ def find_lines(samples, threshold):
     return lines
 
 
+KH_LINES = 3.0                # deg/s of steering per deg of heading (correct mode)
+
+
 def main():
+    args = sys.argv[1:]
+    correct = bool(args) and args[0] == "correct"
+    if correct:
+        args = args[1:]
     try:
-        dist = float(sys.argv[1]) if len(sys.argv) > 1 else 100.0
-        speed = float(sys.argv[2]) if len(sys.argv) > 2 else 100.0
+        dist = float(args[0]) if len(args) > 0 else 100.0
+        speed = float(args[1]) if len(args) > 1 else 100.0
     except ValueError:
         print("usage: python3 line_test.py [cm] [speed]   (no motors started)")
         return 2
@@ -79,13 +91,18 @@ def main():
     log = open("line_test_log.csv", "w")
     log.write("time,pos_cm,left_red,right_red\n")
     ls, rs = [], []
+    events = []
     reason = "distance reached"
     try:
         ready(left)
         ready(right)
         time.sleep(0.3)
-        print(f"Driving {dist:g} cm at {speed:g} deg/s. Floor now: left {left_value(left)}, right {right.get_value()}",
-              flush=True)
+        print(f"Driving {dist:g} cm at {speed:g} deg/s{' steering by the lines' if correct else ''}. "
+              f"Floor now: left {left_value(left)}, right {right.get_value()}", flush=True)
+        tm.light_left, tm.light_right = left, right
+        watch = tm.LineWatch()
+        heading = 0.0                                  # deg, + = pointing left; wheel encoders between lines
+        last = tm.encoders()
         tm.t_start = time.time()
         tm.TIME_LIMIT = dist / (speed * tm.CM_PER_DEG) * 2 + 10
         e0 = tm.encoders()
@@ -100,10 +117,24 @@ def main():
             if tm.touched():
                 reason = "touch sensor pressed"
                 break
-            corr = KP_STRAIGHT * ((l - e0[0]) - (r - e0[1]))     # left ahead -> slow left
-            corr = max(-15, min(15, corr))
+            if correct:
+                heading += math.degrees(((r - last[1]) - (l - last[0])) * tm.CM_PER_DEG / tm.TRACK)
+                last = (l, r)
+                ev = watch.update(pos)
+                if ev is not None:
+                    fix = tm.line_fix(ev[0], False)
+                    events.append((ev[0] + tm.LIGHT_AHEAD, ev[1], heading, fix))
+                    if ev[1] is not None and abs(ev[1]) <= tm.LINE_MAX_DEG:
+                        heading = ev[1]
+                corr = max(-15, min(15, KH_LINES * heading))   # pointing left -> steer right
+            else:
+                corr = KP_STRAIGHT * ((l - e0[0]) - (r - e0[1]))     # left ahead -> slow left
+                corr = max(-15, min(15, corr))
             sp = min(speed, max(40, speed * (dist - pos) / 5 + 20))
-            tm.set_speeds(sp - corr, sp + corr)
+            if correct:
+                tm.set_speeds(sp + corr, sp - corr)            # + = turn right
+            else:
+                tm.set_speeds(sp - corr, sp + corr)
             stall.update(sp)
             lv = left_value(left)
             rv = right.get_value()
@@ -112,6 +143,7 @@ def main():
             ls.append((pos, lv))
             rs.append((pos, rv))
             log.write("%.3f,%.2f,%s,%s\n" % (time.time() - t0, pos, lv, rv))
+            time.sleep(0.002)
         tm.stop(0.2)
         n = len(ls)
         dt = time.time() - t0
@@ -129,6 +161,15 @@ def main():
         finally:
             reset_brick()
             log.close()
+    if correct:
+        print("Lines while steering by them (heading from the line vs what the wheel encoders thought; distance "
+              "error = how far the encoder distance drifted from the 30.48 cm line spacing since the first line):",
+              flush=True)
+        first = next((e[3] for e in events if e[3] is not None), None)
+        for at, h, hw, fix in events:
+            drift = "%+.1f cm" % (fix - first) if (fix is not None and first is not None) else "n/a"
+            print("   line at %6.1f: heading %s (wheels said %+.1f), distance error %s"
+                  % (at, "%+.1f deg" % h if h is not None else "n/a (one sensor)", hw, drift), flush=True)
     L = find_lines(ls, LEFT_THRESHOLD)
     R = find_lines(rs, RIGHT_THRESHOLD)
     for name, lines, floor in (("LEFT ", L, [v for _, v in ls if v is not None]),

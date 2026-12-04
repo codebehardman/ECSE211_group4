@@ -301,7 +301,8 @@ def nearest_face(pose, boxes, side):
     """
     dx, dy = DIRS[pose.h]
     lx, ly = DIRS[(pose.h + 1) % 4]
-    sx, sy = pose.x + dx * tm.US_AHEAD, pose.y + dy * tm.US_AHEAD
+    sx = pose.x + dx * tm.US_AHEAD - lx * tm.US_RIGHT          # sensor: ahead of the axle, right of the centre line
+    sy = pose.y + dy * tm.US_AHEAD - ly * tm.US_RIGHT
     if side == 0:
         ux, uy, vx, vy = dx, dy, lx, ly          # ray along u, beam width along v
     else:
@@ -420,7 +421,7 @@ def entry_stretch(d, pose):
     def watch(done):
         raw = tm.us_raw()
         tm.log("entry", done, 90, raw)
-        if tm.MIN_WALL <= raw and abs(raw - T / 2 + 2.6) <= ENTRY_BOX_BAND:   # ~12.6 cm when centred
+        if tm.MIN_WALL <= raw and abs(raw - (T / 2 + tm.US_RIGHT - 2.6)) <= ENTRY_BOX_BAND:  # left, centred: ~17 cm
             state["run"] += 1
             if state["run"] == 3:
                 seen = done
@@ -500,7 +501,7 @@ def measure_entrance():
     r0 = tm.look(-90, 0, "start-right", n=7)
     tm.turret_zero = zero0
     tm.turret_to(0)
-    off = (r0 - l0) / 2
+    off = (r0 - l0) / 2 + tm.US_RIGHT                  # sensor is US_RIGHT right of the centre line
     tm.log("entrance", 0, "", "", "walls at %.1f / %.1f deg -> %.1f deg crooked; sides L %.1f R %.1f -> %.1f cm left of centre"
            % (al, ar, err, l0, r0, off))
     print(f"Entrance: {err:+.1f} deg crooked ({'pointing right' if err > 0 else 'pointing left'}), sides L {l0} "
@@ -577,7 +578,7 @@ def end_check(pos):
         hs.append(-90 - ar)
     h = sum(hs) / len(hs)
     if dl is not None and dr is not None:
-        off = (dr - dl) / 2
+        off = (dr - dl) / 2 + tm.US_RIGHT
     elif dl is not None:
         off = tm.offset_from(1, dl)
     else:

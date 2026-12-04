@@ -129,8 +129,8 @@ This is the build being worked on. Everything above about the turret robot is hi
   too rarely while driving (they missed lines), so only reflected red works.
 - Right NXT with the **red LED** (`SENSOR_TYPE.NXT_COLOR_RED`, raw 0-1023): floor ~488, line ~401-409 -> threshold
   445. The `NXTColorSensor` class in `utils/brick.py` only offers full-colour mode; set the type directly.
-- Mounting offset: on a line the left sensor triggers `LIGHT_OFFSET = -0.1` cm later than the right when square
-  (average of the line test; uncertain by +-0.5 cm = +-1.5 deg). Sides confirmed (S1 is left).
+- Mounting offset: on a line the left sensor triggers `LIGHT_OFFSET = 0.5` cm later than the right when square
+  (+0.45 with the robot placed square, ~+0.6 in the street; -0.1 left the robot pointing ~2 deg right). Sides confirmed (S1 is left).
 
 **How the mapping works** (`phase11.py [s1x s1y s2x s2y]`, robot placed by hand: axle on the entrance line,
 centred, facing in). Mapping only for now: no driving from or back to the origin.

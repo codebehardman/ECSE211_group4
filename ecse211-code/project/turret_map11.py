@@ -666,6 +666,9 @@ def look_for_wall_ahead(pos_now, wall_at):
         time.sleep(0.01)
 
 
+last_drive = [0.0]            # cm driven so far in the last drive_straight (also when it raised)
+
+
 def drive_straight(dist, half):
     """Open floor (no wall to follow): drive dist cm straight ahead, steering by heading (wheel encoders,
     replaced by the heading from each grid line); grid lines also correct the distance. half: grid lines at
@@ -679,8 +682,10 @@ def drive_straight(dist, half):
     while True:
         check_time()
         p = ref[0] + travel_since(e0)
+        last_drive[0] = travel_since(e0)
         if touched():
             stop(0.1)
+            last_drive[0] = travel_since(e0)
             raise Unexpected("touch on open floor at %.1f of %.1f cm: something in the way" % (p, dist))
         rem = dist - p
         if rem <= 0.3:

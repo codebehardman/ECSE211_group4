@@ -17,6 +17,7 @@ stops at the end of the street, prints the map and saves phase11_map.json; every
 phase11_log.csv. Ctrl+C / pkill stops it cleanly (reset_brick in finally).
 """
 
+import heapq
 import json
 import math
 import signal
@@ -122,6 +123,217 @@ def draw(tiles, entrance_tile, exit_tile):
     return "\n".join(rows)
 
 
+# ---------- back to the origin (after the street is finished) ----------
+
+H = T / 2                     # planning step: half a tile
+CLEAR = 2.0                   # cm kept from boxes and the board edge when planning
+F_, B_, W_ = tm.BODY_FRONT, tm.BODY_BACK, tm.BODY_HALF          # 27 x 22 rectangle: 25 front, 2 back, 11 each side
+SPIN_R = math.hypot(F_, W_) + CLEAR                             # circle the front corners sweep in a spin
+TRAVEL_CMS = tm.DRIVE_SPEED * tm.CM_PER_DEG
+SPIN_COST, CORNER_COST, BACK_FACTOR = 4.0, 9.0, 1.5             # planner costs (s)
+HOME_TIME_LIMIT = 300         # s for the whole run from the origin (approach + mapping + way back)
+MAX_REPLANS = 3               # touches on the way back before giving up
+
+
+def tile_rect(t):
+    return (t[0] * T, t[1] * T, (t[0] + 1) * T, (t[1] + 1) * T)
+
+
+def footprint(x, y, h):
+    dx, dy = DIRS[h]
+    f, b, w = F_ + CLEAR, B_ + CLEAR, W_ + CLEAR
+    if dx:
+        xs = sorted((x - dx * b, x + dx * f))
+        return (xs[0], y - w, xs[1], y + w)
+    ys = sorted((y - dy * b, y + dy * f))
+    return (x - w, ys[0], x + w, ys[1])
+
+
+def overlap(a, b):
+    return a[0] < b[2] - 0.01 and b[0] < a[2] - 0.01 and a[1] < b[3] - 0.01 and b[1] < a[3] - 0.01
+
+
+def inside_map(r):
+    return (r[0] >= MAP_X[0] * T - 0.01 and r[2] <= MAP_X[1] * T + 0.01 and
+            r[1] >= MAP_Y[0] * T - 0.01 and r[3] <= MAP_Y[1] * T + 0.01)
+
+
+def foot_ok(x, y, h, boxes):
+    r = footprint(x, y, h)
+    return inside_map(r) and not any(overlap(r, tile_rect(b)) for b in boxes)
+
+
+def spin_ok(x, y, boxes):
+    if min(x - MAP_X[0] * T, MAP_X[1] * T - x, y - MAP_Y[0] * T, MAP_Y[1] * T - y) < SPIN_R:
+        return False
+    for b in boxes:
+        x0, y0, x1, y1 = tile_rect(b)
+        if math.hypot(max(x0 - x, 0.0, x - x1), max(y0 - y, 0.0, y - y1)) < SPIN_R:
+            return False
+    return True
+
+
+def tile_free(t, boxes):
+    return in_map_tile(t) and t not in boxes
+
+
+def wall_boxes(street, entrance, h_in, exit_, h_out):
+    """Wall boxes: every tile around the street (8 neighbours), except the rows just outside the entrance
+    and the exit."""
+    open_ = set()
+    for p, h, sg in ((entrance, h_in, -1), (exit_, h_out, 1)):
+        dx, dy = DIRS[h]
+        c = (p[0] + sg * dx * H, p[1] + sg * dy * H)
+        for k in (-1, 0, 1):
+            open_.add(tile_at(c[0] - dy * k * T, c[1] + dx * k * T))
+    boxes = set()
+    for (i, j) in street:
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                t = (i + a, j + b)
+                if t not in street and t not in open_ and in_map_tile(t):
+                    boxes.add(t)
+    return boxes
+
+
+def plan(start, goals, boxes):
+    """Cheapest path on a half-tile lattice from start (X, Y, h) (half tiles) to any of goals {(X, Y)}.
+    Moves: half a tile forward / back; spin 90 where the whole spin circle is clear; corner turn (as in the
+    street) around the middle of a free tile. Returns [("move", cm) / ("spin", +-1) / ("corner", +-1)] or None."""
+    def ok(X, Y, h):
+        return foot_ok(X * H, Y * H, h, boxes)
+    if not ok(*start):
+        return None
+    dist, prev, q = {start: 0.0}, {}, [(0.0, start)]
+    while q:
+        c, st = heapq.heappop(q)
+        if c > dist.get(st, 1e9):
+            continue
+        X, Y, h = st
+        if (X, Y) in goals:
+            acts = []
+            while st in prev:
+                st, a = prev[st]
+                acts.append(a)
+            out = []
+            for a in acts[::-1]:
+                if a[0] == "move" and out and out[-1][0] == "move":
+                    out[-1] = ("move", out[-1][1] + a[1])
+                else:
+                    out.append(a)
+            return [a for a in out if not (a[0] == "move" and abs(a[1]) < 0.01)]
+        dx, dy = DIRS[h]
+        nxt = []
+        for sg in (1, -1):
+            n = (X + sg * dx, Y + sg * dy, h)
+            if ok(*n):
+                nxt.append((n, H / TRAVEL_CMS * (1 if sg > 0 else BACK_FACTOR), ("move", sg * H)))
+        if spin_ok(X * H, Y * H, boxes):
+            for t in (1, -1):
+                nxt.append(((X, Y, (h + t) % 4), SPIN_COST, ("spin", t)))
+        cX, cY = X + dx, Y + dy
+        if cX % 2 and cY % 2:
+            ctile = ((cX - 1) // 2, (cY - 1) // 2)
+            back = ((cX - 2 * dx - 1) // 2, (cY - 2 * dy - 1) // 2)
+            for t in (1, -1):
+                h2 = (h + t) % 4
+                ex, ey = DIRS[h2]
+                out = ((cX + 2 * ex - 1) // 2, (cY + 2 * ey - 1) // 2)
+                n = (cX + ex, cY + ey, h2)
+                if tile_free(ctile, boxes) and tile_free(back, boxes) and tile_free(out, boxes) and ok(*n):
+                    nxt.append((n, CORNER_COST, ("corner", t)))
+        for n, cost, a in nxt:
+            if c + cost < dist.get(n, 1e9):
+                dist[n] = c + cost
+                prev[n] = (st, a)
+                heapq.heappush(q, (c + cost, n))
+    return None
+
+
+def describe(acts):
+    s = []
+    for a in acts:
+        if a[0] == "move":
+            s.append("%s %.1f cm" % ("forward" if a[1] > 0 else "back", abs(a[1])))
+        else:
+            s.append("%s %s" % ("spin" if a[0] == "spin" else "corner turn", "left" if a[1] > 0 else "right"))
+    return ", ".join(s)
+
+
+def plan_home(node, boxes):
+    """Origin exactly if it can be reached, else the nearest half-tile point next to it."""
+    acts = plan(node, {(0, 0)}, boxes)
+    if acts is None:
+        acts = plan(node, {(1, 0), (-1, 0), (0, 1), (0, -1)}, boxes)
+    return acts
+
+
+def drive_home(pose, boxes):
+    """pose = [x_cm, y_cm, h]. Plan and drive back to the origin; on a touch: stopped, back up to the last
+    half-tile point, mark the square ahead as blocked, plan again. Returns True when home."""
+    for attempt in range(MAX_REPLANS + 1):
+        node = (int(round(pose[0] / H)), int(round(pose[1] / H)), pose[2])
+        acts = plan_home(node, boxes)
+        if acts is None:
+            print(f"No way back to the origin found from {pt(pose)} facing {DIR_NAME[pose[2]]}. Stopped.", flush=True)
+            return False
+        print(f"Way back from {pt(pose)} facing {DIR_NAME[pose[2]]}: {describe(acts)}", flush=True)
+        tm.log("home-plan", 0, "", describe(acts))
+        try:
+            for a in acts:
+                dx, dy = DIRS[pose[2]]
+                if a[0] == "move":
+                    d = a[1]
+                    if d > 0:
+                        st = (pose[1] if dy else pose[0]) / T
+                        tm.drive_straight(d, abs(st - round(st)) > 0.25)
+                    else:
+                        tm.wheels(d, d, tm.BACK_SPEED)
+                    pose[0] += dx * d
+                    pose[1] += dy * d
+                elif a[0] == "spin":
+                    if tm.spin(90 * a[1]):
+                        raise tm.Unexpected("touch during a spin")
+                    pose[2] = (pose[2] + a[1]) % 4
+                else:
+                    t = a[1]
+                    tm.drive_straight(H - tm.CORNER[t]["stop"], False) if H > tm.CORNER[t]["stop"] else None
+                    lost = tm.corner_turn(t)
+                    pose[0] += dx * H
+                    pose[1] += dy * H
+                    pose[2] = (pose[2] + t) % 4
+                    ex, ey = DIRS[pose[2]]
+                    rest = H - (tm.corner_end(t)[0] - lost)
+                    if rest > 0.3:
+                        tm.drive_straight(rest, False)
+                    elif rest < -0.3:
+                        tm.wheels(rest, rest, tm.BACK_SPEED)
+                    pose[0] += ex * H
+                    pose[1] += ey * H
+                tm.log("home", 0, "", "%s -> %s facing %s" % (describe([a]), pt(pose), DIR_NAME[pose[2]]))
+            return True
+        except tm.Unexpected as e:
+            tm.stop(0.1)
+            dx, dy = DIRS[pose[2]]
+            went = tm.last_drive[0] if a[0] == "move" else 0.0
+            back = went - math.floor(went / H + 1e-6) * H          # back to the last half-tile point passed
+            print(f"  touch on the way back ({e}): stopped, backing up {back:.1f} cm and looking for another way",
+                  flush=True)
+            tm.log("home-touch", 0, "", str(e))
+            tm.wheels(-max(back, 2.0), -max(back, 2.0), tm.BACK_SPEED)
+            pose[0] += dx * (went - max(back, 2.0))
+            pose[1] += dy * (went - max(back, 2.0))
+            nose = (pose[0] + dx * (F_ + 3), pose[1] + dy * (F_ + 3))
+            blocked = tile_at(*nose)
+            if blocked in boxes or not in_map_tile(blocked):
+                print("  the blocked square was already a wall: can't find another way. Stopped.", flush=True)
+                return False
+            boxes = set(boxes) | {blocked}
+            print(f"  square ({blocked[0]},{blocked[1]}) marked as blocked", flush=True)
+    print("Too many touches on the way back. Stopped.", flush=True)
+    return False
+
+
 def approach_plan(entrance, h0):
     """Moves from the origin (facing +y) to the entrance: [(spin_deg, heading, dist_cm, start_coord_tiles)].
     Along y to the line one tile before the entrance, along x, then face into the street and drive 1 tile."""
@@ -220,6 +432,8 @@ def main():
                 return 0
             print(f"At the entrance ({time.time() - tm.t_start:.1f} s): mapping", flush=True)
 
+        if moves:
+            tm.TIME_LIMIT = HOME_TIME_LIMIT
         segments, points, status = tm.map_street()
         t_map = time.time() - tm.t_start
         tm.stop(0.1)
@@ -256,6 +470,30 @@ def main():
         with open("phase11_map.json", "w") as f:
             json.dump(result, f, indent=2)
         print("Saved phase11_map.json", flush=True)
+
+        if moves and status == "end" and len(points) >= 2:
+            # the street is finished (no wall ahead and nothing on the right): back onto the exit line, go home
+            a_, b_ = points[-2], points[-1]
+            L = math.hypot(b_[0] - a_[0], b_[1] - a_[1])
+            k = DIRS.index((int(round((b_[0] - a_[0]) / L)), int(round((b_[1] - a_[1]) / L))))
+            back = tm.ahead_end[0] - L                  # axle past the exit line
+            print(f"\nStreet finished. Backing {back:.1f} cm onto the exit line, then back to the origin", flush=True)
+            if back > 0.3:
+                tm.wheels(-back, -back, tm.BACK_SPEED)
+            h_out = (h0 + k) % 4
+            exit_ = gpts[-1]
+            boxes = wall_boxes(set(tiles), entrance, h0, exit_, h_out)
+            tm.log("home", 0, "", "boxes " + " ".join("(%d,%d)" % b for b in sorted(boxes)))
+            try:
+                home = drive_home([exit_[0], exit_[1], h_out], boxes)
+            except (tm.Unexpected, tm.Stuck, tm.Timeout) as e:
+                tm.stop(0.1)
+                home = False
+                print(f"STOPPED on the way back: {e}", flush=True)
+            print(("Back at the origin" if home else "Not back at the origin") +
+                  f" ({time.time() - tm.t_start:.1f} s in total)", flush=True)
+        elif moves:
+            print("The street isn't finished, so not going back to the origin.", flush=True)
     except KeyboardInterrupt:
         print("Stopped.", flush=True)
     finally:

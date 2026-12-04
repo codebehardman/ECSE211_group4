@@ -30,7 +30,7 @@ STRAIGHT_KP = 2.0             # deg/s per wheel-degree of error, keeping the enc
 STRAIGHT_MAX_CORR = 10.0      # deg/s, biggest correction
 DRIVE_TRIM = 0.0             # right wheel kept this fraction ahead (was 0.0045 before the right wheel play was fixed)
 WHEEL_RADIUS = 2.10
-SPIN_TRACK = 16.3             # cm, same as turret_map11.py (measured 2026-12-03): real angle =
+SPIN_TRACK = 16.7             # cm, same as turret_map11.py (measured 2026-12-03): real angle =
                               # (wheel travel - SPIN_SLIP) / (SPIN_TRACK / 2)
 SPIN_SLIP = 0.0               # cm of wheel travel lost per spin (TO CALIBRATE)
 ARC_TRACK = 17.0              # cm, arcs (wheel centre to wheel centre on the rebuilt robot; to measure)

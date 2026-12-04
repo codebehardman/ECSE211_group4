@@ -51,6 +51,9 @@ SLIP_MIN_DEG = 30.0           # only spins at least this big get the slip allowa
 
 BODY_FRONT = 25.0             # cm, axle to the front (robot treated as a 27 x 22 cm rectangle, axle 2 cm from the back)
 BODY_BACK = 2.0               # cm, axle to the back
+TOUCH_AHEAD = 23.0            # cm, axle to where the touch sensor fires (2 cm behind the front of the rectangle: two bumps
+                              # read the nose 1.1 and 2.6 cm past the wall with 25, right after grid lines had fixed the
+                              # position). Used for every bump position and the back-up before a turn.
 BODY_HALF = 11.0              # cm, half the widest part (22 cm at the back wheels)
 NOSE_HALF = 11.0              # cm, half the width at the front (full 22 cm rectangle)
 US_AHEAD = 12.75              # cm, ultrasonic (middle) ahead of the axle; its housing spans SENSOR_X
@@ -354,9 +357,9 @@ def touched():
 # ---------- corner turn ----------
 
 def bump_back(direction):
-    """cm to back up from "nose on the wall ahead" (axle TILE/2 - BODY_FRONT past the corner middle)
+    """cm to back up from "nose on the wall ahead" (axle TILE/2 - TOUCH_AHEAD past the corner middle)
     to the turn start."""
-    return CORNER[direction]["stop"] - (BODY_FRONT - TILE / 2)
+    return CORNER[direction]["stop"] - (TOUCH_AHEAD - TILE / 2)
 
 
 def shift_dist(direction):
@@ -472,7 +475,7 @@ def follow_wall(start_ref, half, target, first=None):
         if touched():
             stop(0.1)
             p = pos()
-            nose = p + BODY_FRONT
+            nose = p + TOUCH_AHEAD
             g = nearest_grid(nose, half)
             if abs(nose - g) > TOUCH_TOL:
                 raise Unexpected("bump at %.1f cm, %.1f cm from any grid line: not a street wall" % (nose, abs(nose - g)))
@@ -560,12 +563,12 @@ def look_for_wall_ahead(pos_now, wall_at):
                 log("line", p + fix, "", "grid line at %.1f (looking ahead): position %+.1f cm"
                     % (ev[0] + LIGHT_AHEAD + fix, fix))
 
-    fast = (wall_at - SLOW_BEFORE) - (pos_now + BODY_FRONT)
+    fast = (wall_at - SLOW_BEFORE) - (pos_now + TOUCH_AHEAD)
     if fast > 0.5 and wheels(fast, fast, DRIVE_SPEED, watch_touch=True, step=watch):
-        return ref[0] + travel_since(e0) + BODY_FRONT
-    rest = (wall_at + END_SEARCH) - (ref[0] + travel_since(e0) + BODY_FRONT)
+        return ref[0] + travel_since(e0) + TOUCH_AHEAD
+    rest = (wall_at + END_SEARCH) - (ref[0] + travel_since(e0) + TOUCH_AHEAD)
     if rest > 0.5 and wheels(rest, rest, SLOW_SPEED, watch_touch=True, step=watch):
-        return ref[0] + travel_since(e0) + BODY_FRONT
+        return ref[0] + travel_since(e0) + TOUCH_AHEAD
     return None
 
 
@@ -648,7 +651,7 @@ def map_street():
                 points.append(world(tiles * TILE))
                 print(f"Right turn: bump at {nose:.1f} cm -> corner middle {tiles} tiles; "
                       f"backing up {bump_back(-1):.1f} cm", flush=True)
-                log("right-turn", nose - BODY_FRONT, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (nose, wall, corner_mid))
+                log("right-turn", nose - TOUCH_AHEAD, "", "nose %.1f (grid line %.1f), corner middle %.1f" % (nose, wall, corner_mid))
                 wheels(-bump_back(-1), -bump_back(-1), BACK_SPEED)
                 corner_turn(-1)
                 direction = -1

@@ -97,10 +97,11 @@ LEFT_THRESHOLD = 17           # EV3 reflected red: floor ~21, line ~11-12 (line 
 RIGHT_THRESHOLD = 445         # NXT red LED raw: floor ~488, line ~401-409
 LIGHT_AHEAD = 7.0             # cm, light sensors ahead of the axle
 LIGHT_SEP = 18.5              # cm, left to right sensor (21 cm end to end; not measured exactly)
-LIGHT_OFFSET = 0.5            # cm, the left sensor sees a line this much later than the right when the robot is
+LIGHT_OFFSET = 0.8            # cm, the left sensor sees a line this much later than the right when the robot is
                               # square (mounting difference). +0.45 on the first line with the robot placed square;
                               # ~+0.6 implied in the street (robot parallel to the wall); with -0.1 the steer-by-lines
-                              # test held the robot visibly pointing right (~2 deg). Each 0.3 cm = ~1 deg.
+                              # test held the robot visibly pointing right (~2 deg); with 0.5 still slightly right.
+                              # Each 0.3 cm = ~1 deg (higher = straighter to the left).
 LINE_MIN_WIDTH = 0.3          # cm, darker stretch shorter than this = noise
 LINE_PAIR_MAX = 8.0           # cm of driving within which the left and right sightings are the same line
 LINE_MAX_FIX = 8.0            # cm, a line further than this from where the position says is not trusted

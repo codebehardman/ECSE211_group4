@@ -55,6 +55,11 @@ APPROACH_SPIN = 90.0          # deg, spins on the way TO the entrance (old robot
 TRAVEL_TRIM = 0.0             # open-floor legs: right wheel kept this fraction ahead (old robot needed 0.01 for a
                               # lean to the right; rebuilt robot: untested)
 TOTAL_LIMIT = 230             # s, safety stop for the whole script (the phase target is 120 s)
+CHECK_MIN_LEG = 30.0          # cm, legs on the way back at least this long get a position check first
+CHECK_SIDE_MAX = 35.0         # cm, a box face beside the path is used if it is this close (pivot to face)
+CHECK_AHEAD_MAX = 80.0        # cm, a box face straight ahead is used if it is this close (sensor to face)
+CHECK_MAX_OFF = 8.0           # cm, bigger sideways / distance errors are not believed (bad reading)
+CHECK_MAX_DEG = 15.0          # deg, bigger heading errors are not believed
 CROOKED_MAX = 8.0             # deg, at the entrance: more crooked than this -> back out, turn, enter again
 OFFCENTRE_MAX = 3.0           # cm, at the entrance: further off-centre than this -> back out, shift, enter again
 ENTRANCE_FIXES = 2            # most corrections at the entrance (angle and/or centring)
@@ -288,7 +293,77 @@ def settle(max_wait=2.0):
         last = now
 
 
-def execute(acts, pose, entry=None, spin_deg=90.0):
+def nearest_face(pose, boxes, side):
+    """
+    Distance from the sensor (turret pivot) to the nearest box face along a ray: side = 0 straight ahead,
+    +1 to the left, -1 to the right. Only boxes that cover the ray with 2 cm to spare count (beam width).
+    Returns the distance in cm or None.
+    """
+    dx, dy = DIRS[pose.h]
+    lx, ly = DIRS[(pose.h + 1) % 4]
+    sx, sy = pose.x + dx * tm.US_AHEAD, pose.y + dy * tm.US_AHEAD
+    if side == 0:
+        ux, uy, vx, vy = dx, dy, lx, ly          # ray along u, beam width along v
+    else:
+        ux, uy, vx, vy = side * lx, side * ly, dx, dy
+    best = None
+    for b in boxes:
+        x0, y0, x1, y1 = tile_rect(b)
+        us = [(cx - sx) * ux + (cy - sy) * uy for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))]
+        vs = [(cx - sx) * vx + (cy - sy) * vy for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))]
+        if min(vs) <= -2.0 and max(vs) >= 2.0 and min(us) > 0:
+            if best is None or min(us) < best:
+                best = min(us)
+    return best
+
+
+def position_check(pose, leg, boxes):
+    """
+    Before a leg on the way back: use known wall boxes to find how far the robot really is from where
+    it should be. A box face beside the path -> sweep it (heading + sideways error) -> spin back
+    straight if a spin fits here, and S-curve back onto the line at the start of the leg. A box face
+    straight ahead -> read it -> correct the leg length. Returns (cm already driven, corrected leg length).
+    """
+    done, h_err, off = 0.0, 0.0, 0.0
+    for side in (1, -1):
+        D = nearest_face(pose, boxes, side)
+        if D is None or D > CHECK_SIDE_MAX:
+            continue
+        a0, d = tm.sweep_wall(90 * side)
+        if a0 is None:
+            tm.log("pos-check", 0, "", "", "side %+d: box expected at %.1f cm, not found" % (side, D))
+            continue
+        h = (90 - a0) if side > 0 else (-90 - a0)            # + = robot points left of the leg
+        meas = d + tm.face
+        o = (D - meas) if side > 0 else (meas - D)           # + = robot is left of the planned line
+        tm.log("pos-check", 0, "", "", "side %+d: box at %.1f cm (expected %.1f), heading %+.1f deg -> %+.1f cm left"
+               % (side, meas, D, h, o))
+        if abs(h) <= CHECK_MAX_DEG and abs(o) <= CHECK_MAX_OFF:
+            h_err, off = h, o
+            print(f"  position check: {abs(o):.1f} cm {'left' if o > 0 else 'right'} of the path, "
+                  f"heading {h:+.1f} deg (box {'left' if side > 0 else 'right'})", flush=True)
+        break
+    tm.turret_to(0)
+    E = nearest_face(pose, boxes, 0)
+    if E is not None and E <= CHECK_AHEAD_MAX and E > leg - 5:
+        m = tm.us_median(5) + tm.face
+        c = m - E                                            # + = the box is further: robot is further back
+        tm.log("pos-check", 0, 0, m, "ahead: box at %.1f cm, expected %.1f -> leg %+.1f cm" % (m, E, c))
+        if abs(c) <= CHECK_MAX_OFF:
+            leg += c
+            print(f"  position check: box ahead {m:.1f} cm (expected {E:.1f}) -> leg {c:+.1f} cm", flush=True)
+    if abs(h_err) > 2.0 and spin_ok(pose.x, pose.y, boxes):
+        tm.arc(0, -h_err, tm.TURN_SPEED)                     # spin back parallel to the leg
+        settle()
+        h_err = 0.0
+    if abs(off) > tm.CENTRE_TOL or abs(h_err) > 0.7:
+        e0 = tm.encoders()
+        tm.straighten(h_err, off, lambda: 0.0, room=leg)     # S-curve back onto the line (<= 20 cm)
+        done = tm.travel_since(e0)
+    return done, leg
+
+
+def execute(acts, pose, entry=None, spin_deg=90.0, boxes=None):
     """Drive the planned actions, updating pose (nominal). entry: (s1-side +-1) to watch the
     entrance box on the last stretch."""
     before = tm.CORNER_STOP
@@ -302,6 +377,10 @@ def execute(acts, pose, entry=None, spin_deg=90.0):
             d = a[1]
             if entry is not None and k == len(acts) - 1 and d >= 20:
                 d = entry_stretch(d, pose)
+            elif boxes is not None and d >= CHECK_MIN_LEG:
+                done, leg = position_check(pose, d, boxes)
+                travel(leg - done, TRAVEL_SPEED)
+                d = leg
             else:
                 travel(d, TRAVEL_SPEED if abs(d) > 10 else tm.APPROACH_SPEED)
             pose.x += dx * d
@@ -718,7 +797,7 @@ def main():
             return 0
         acts_out = merge([("move", to_lattice)] + acts_out)
         print("Path back: " + describe(acts_out), flush=True)
-        pose = execute(acts_out, end)
+        pose = execute(acts_out, end, boxes=boxes)
         print(f"\nBack at the origin: {pose}. Total {time.time() - t0:.1f} s "
               f"(entrance {t_in:.1f} s, mapping {t_map - t_in:.1f} s, back {time.time() - t0 - t_map:.1f} s)",
               flush=True)

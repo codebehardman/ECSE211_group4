@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """
-ECSE 211 Phase 1 street mapping with the ultrasonic on a turret (motor C).
+ECSE 211 Phase 1 street mapping with the ultrasonic on a turret (motor C), for the REBUILT robot
+(short body: axle to nose 20 cm, axle to back ~3 cm, 22 cm wide at the wheels, track 17 cm,
+sensor 9.5 cm ahead of the axle). turret_map.py stays as it was for the old body.
 
 Place the robot by hand at the street entrance: wheel axle on the entrance line,
 centred, facing into the street, TURRET POINTING STRAIGHT AHEAD.
@@ -41,15 +43,19 @@ STRAIGHT_MAX_CORR = 10.0      # deg/s, biggest correction
 DRIVE_TRIM = 0.0             # right wheel kept this fraction ahead (was 0.0045 before the right wheel play was fixed)
 TURRET_LEFT_SIGN = -1         # turret_test.py: encoder -90 saw the box on the LEFT (14.9 cm)
 WHEEL_RADIUS = 2.10           # cm
-TRACK = 11.3                  # cm, measured between the wheels
-# Spins in place (turn_calibrate.py, real angle vs wheel travel: 10.45 cm -> 84, 11.17 -> 88.5, 6.30 -> 45 deg):
-# each spin loses ~SPIN_SLIP cm of wheel travel, then turns like a robot with an effective track of SPIN_TRACK.
-SPIN_TRACK = 12.6             # cm
-SPIN_SLIP = 1.33              # cm of wheel travel lost per spin (measured on 45-90 deg spins)
-SLIP_MIN_DEG = 30.0           # only spins at least this big get the slip allowance: small spins (heading fixes)
-                              # were never measured, and adding 1.33 cm to a 1.5 deg fix would turn it ~13 deg
-ARC_TRACK = 11.3              # cm, EFFECTIVE track for arcs: to be measured with turn_calibrate.py arc
-US_AHEAD = 13.0               # cm, turret pivot ahead of the axle, on the centre line (measured)
+TRACK = 17.0                  # cm, wheel centre to wheel centre (rebuilt robot)
+# Spins in place: NOT MEASURED on the rebuilt robot (run turn_calibrate11.py spin 90 first).
+# Starting guess: the old robot's 90 deg spin needed 11.23 cm of wheel travel = an effective track of 1.27 x its
+# real 11.3 cm (skid of the long body). Same factor on 17 cm: 21.6 cm, no separate slip term.
+SPIN_TRACK = 21.6             # cm, effective track for spins (TO CALIBRATE)
+SPIN_SLIP = 0.0               # cm of wheel travel lost per spin (TO CALIBRATE)
+SLIP_MIN_DEG = 30.0           # only spins at least this big get the slip allowance
+ARC_TRACK = 17.0              # cm, effective track for arcs (S-curves): to be measured with turn_calibrate11.py arc
+US_AHEAD = 9.5                # cm, turret pivot ahead of the axle, on the centre line (rebuilt robot: 9-10 cm)
+BODY_FRONT = 20.0             # cm, axle to the front tip (scoop)
+BODY_BACK = 3.0               # cm, axle to the back (2-3 cm)
+BODY_HALF = 11.0              # cm, half the widest part (22 cm, at the back wheels)
+NOSE_HALF = 5.0               # cm, half the front (scoop, 10 cm wide)
 
 TILE = 30.48
 
@@ -72,7 +78,7 @@ OPEN_SIDE = 30.0              # cm, side reading above this = no wall
 SIDE_ROOM = 8.0               # cm, extra room ahead needed before looking sideways
 BEAM_LAG = 4.0                # cm, the beam still sees a wall this far past its end
 WALL_BAND = 11.0              # cm, a side reading counts as a wall only within this of the centred reading
-MIN_WALL = 8.0                # cm, closer is impossible (sensor on the centre line, body 9.5 cm each side)
+MIN_WALL = 6.0                # cm, closer is impossible (sensor on the centre line; body narrower at the sensor)
 WALL_RUN = 3                  # believable readings in a row before we count a wall
 FACE_MAX = 5.0                # cm, largest believable sensor-face offset
 SWEEP_HALF = 35.0             # deg, start-up sweep goes 90 +/- this on each side to find the walls
@@ -99,7 +105,7 @@ START_BEFORE = 12.0           # cm, nominal: where the robot stops before the co
 
 STUCK_DIST = 6.0              # cm: wheels moved this far but the wall ahead didn't get closer = stuck
 STUCK_CHECKS = 3              # suspicions per street piece that get checked by sweeping before we give up
-NOSE_GAP = 24.5 - 13.0        # cm from the turret pivot to the nose: a reading about this short = nose at the wall
+NOSE_GAP = BODY_FRONT - US_AHEAD   # cm from the turret pivot to the nose: a reading about this short = nose at the wall
 STUCK_MAX_AHEAD = 30.0        # cm: ... only when something is this close ahead (a beam glancing off a side
                               #     wall further away also "doesn't get closer": that's not stuck)
 STUCK_CHANGE = 1.5            # cm: ... "didn't get closer" means it changed less than this

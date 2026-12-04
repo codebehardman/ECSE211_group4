@@ -129,6 +129,9 @@ SLOW_BEFORE = 6.0             # cm, slow down when the nose is this close to a g
 TOUCH_TOL = 4.0               # cm, a bump further than this from a grid line is not a street wall -> stop
 BUMP_MAX_ANGLE = 10.0         # deg, a bump while angled more than this to the street is not the wall ahead -> stop
 END_SEARCH = 7.0              # cm past where the wall ahead would be before calling it the end of the street
+SIDESTEP_MIN = 2.0            # cm: after a turn, a right wall this much closer than expected -> sidestep away first
+SIDESTEP_DEG = 30.0           # deg: sidestep = spin left this, forward, spin right this
+SIDESTEP_MAX = 12.0           # cm, longest forward move in a sidestep
 TURN_CHECK = 6.0              # cm, after a turn a right wall further than target + this = the turn went wrong -> stop
 
 STALL_TIME = 1.2              # s: wheels turning < STALL_FRACTION x 0.5 of the commanded amount over this long
@@ -864,6 +867,21 @@ def map_street(expected=None):
                                  % (d, expect))
             if d is None:
                 log("after-turn", 0, "", "too close to read: the wall following steers away")
+            if d is None or (d <= WALL_MAX and d < expect - SIDESTEP_MIN):
+                # too close to the right wall (wheels and motors stick out on that side): sidestep left first
+                gap = expect - (d if d is not None else US_MIN)
+                fwd = min(gap / math.sin(math.radians(SIDESTEP_DEG)), SIDESTEP_MAX)
+                print(f"  right wall too close after the turn ({d} cm, want ~{expect:.1f}): sidestepping "
+                      f"{fwd * math.sin(math.radians(SIDESTEP_DEG)):.1f} cm left", flush=True)
+                spin(SIDESTEP_DEG)
+                e0 = encoders()
+                wheels(fwd, fwd, SLOW_SPEED)                  # stops on a touch
+                went = travel_since(e0)
+                spin(-SIDESTEP_DEG)
+                along += went * math.cos(math.radians(SIDESTEP_DEG))
+                d = us_median(5)
+                log("sidestep", along, d, "moved %.1f cm left, %.1f along" %
+                    (went * math.sin(math.radians(SIDESTEP_DEG)), went * math.cos(math.radians(SIDESTEP_DEG))))
             origin = world(tiles * TILE)
             h = (h + direction) % 4
             start_ref, half = along, True
